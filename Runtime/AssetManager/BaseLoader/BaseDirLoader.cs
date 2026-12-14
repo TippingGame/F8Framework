@@ -16,7 +16,7 @@ namespace F8Framework.Core
             {
                 foreach (var loader in Loaders) // 检查每个 loader 是否成功
                 {
-                    if (!loader.LoaderSuccess)
+                    if (!loader.IsCompleted)
                     {
                         return false;
                     }
@@ -29,8 +29,9 @@ namespace F8Framework.Core
 
         public virtual void OnComplete()
         {
-            onComplete?.Invoke();
+            var callbacks = onComplete;
             onComplete = null;
+            callbacks?.Invoke();
         }
 
         public void SetOnCompleted(Action onComplete)
@@ -41,7 +42,7 @@ namespace F8Framework.Core
                 return;
             }
 
-            this.onComplete = onComplete;
+            this.onComplete += onComplete;
         }
         
         bool IEnumerator.MoveNext()
@@ -86,7 +87,7 @@ namespace F8Framework.Core
             {
                 foreach (var loader in loader.Loaders) // 检查每个 loader 是否完成
                 {
-                    if (!loader.LoaderSuccess)
+                    if (!loader.IsCompleted)
                     {
                         return false;
                     }

@@ -683,7 +683,7 @@ namespace F8Framework.Core
                 if (!IsLegal(ref info))
                 {
                     End();
-                    return new BaseLoader();
+                    return BaseLoader.Empty;
                 }
                 
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
@@ -845,7 +845,7 @@ namespace F8Framework.Core
                 if (!IsLegal(ref info))
                 {
                     End();
-                    return new BaseLoader();
+                    return BaseLoader.Empty;
                 }
                 
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
@@ -1249,7 +1249,7 @@ namespace F8Framework.Core
                 if (!IsLegal(ref info))
                 {
                     End();
-                    return new BaseLoader();
+                    return BaseLoader.Empty;
                 }
 
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
@@ -1635,7 +1635,7 @@ namespace F8Framework.Core
                 if (!IsLegal(ref info))
                 {
                     End();
-                    return new BaseLoader();
+                    return BaseLoader.Empty;
                 }
 
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
@@ -1727,7 +1727,7 @@ namespace F8Framework.Core
                 if (!IsLegal(ref info))
                 {
                     End();
-                    return new BaseLoader();
+                    return BaseLoader.Empty;
                 }
 
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
@@ -1845,36 +1845,9 @@ namespace F8Framework.Core
             /// <param name="unloadAllLoadedObjects">完全卸载。</param>
             public void Unload(string assetName, bool unloadAllLoadedObjects = false)
             {
-#if UNITY_EDITOR
-                if (IsEditorMode)
-                {
-                    AssetDatabaseManager.Instance.Unload(SearchAsset(assetName));
-                    
-                    AssetInfo editorRes = GetAssetInfoFromResource(assetName);
-                    if (IsLegal(ref editorRes))
-                    {
-                        ResourcesManager.Instance.Unload(editorRes.AssetPath[0], unloadAllLoadedObjects);
-                    }
-                    return;
-                }
-#endif
-                AssetInfo ab = GetAssetInfoFromAssetBundle(assetName);
-                if (IsLegal(ref ab))
-                {
-                    AssetBundleManager.Instance.Unload(ab.AssetBundlePath, unloadAllLoadedObjects);
-                }
-                AssetInfo abRemote = GetAssetInfoFromAssetBundle(assetName, true);
-                if (IsLegal(ref abRemote))
-                {
-                    AssetBundleManager.Instance.Unload(abRemote.AssetBundlePath, unloadAllLoadedObjects);
-                }
-                AssetInfo res = GetAssetInfoFromResource(assetName);
-                if (IsLegal(ref res))
-                {
-                    ResourcesManager.Instance.Unload(res.AssetPath[0], unloadAllLoadedObjects);
-                }
+                ReleaseAsset(assetName, unloadAllLoadedObjects, false, null);
             }
-            
+
             /// <summary>
             /// 通过资源名称异步卸载。
             /// </summary>
@@ -1885,36 +1858,65 @@ namespace F8Framework.Core
             /// <param name="callback">异步卸载完成时的回调函数。</param>
             public void UnloadAsync(string assetName, bool unloadAllLoadedObjects = false, AssetBundleLoader.OnUnloadFinished callback = null)
             {
+                ReleaseAsset(assetName, unloadAllLoadedObjects, true, callback);
+            }
+
+            private void ReleaseAsset(string assetName, bool unloadAll, bool asyncUnload, AssetBundleLoader.OnUnloadFinished callback)
+            {
+                // 先保留一个计数，避免未命中的路径同步回调时提前通知调用方。
+                int remaining = 1;
+                void Finished()
+                {
+                    if (--remaining == 0) callback?.Invoke();
+                }
+
+                void ReleaseBundle(string path)
+                {
+                    if (string.IsNullOrEmpty(path)) return;
+                    if (asyncUnload)
+                    {
+                        remaining++;
+                        AssetBundleManager.Instance.UnloadAsync(path, unloadAll, Finished);
+                    }
+                    else AssetBundleManager.Instance.Unload(path, unloadAll);
+                }
+
+                if (string.IsNullOrEmpty(assetName))
+                {
+                    Finished();
+                    return;
+                }
+
+                string resourcePath = ResourceMap.Mappings.TryGetValue(assetName, out var paths) &&
+                                      paths != null && paths.Length > 0 ? paths[0] : null;
 #if UNITY_EDITOR
                 if (IsEditorMode)
                 {
-                    AssetDatabaseManager.Instance.Unload(SearchAsset(assetName));
-                    
-                    AssetInfo editorRes = GetAssetInfoFromResource(assetName);
-                    if (IsLegal(ref editorRes))
-                    {
-                        ResourcesManager.Instance.Unload(editorRes.AssetPath[0], unloadAllLoadedObjects);
-                    }
-                    callback?.Invoke();
-                    return;
+                    string editorPath = SearchAsset(assetName);
+                    if (!string.IsNullOrEmpty(editorPath))
+                        AssetDatabaseManager.Instance.Unload(editorPath);
+                    resourcePath ??= SearchAsset(assetName, AssetAccessMode.RESOURCE);
                 }
+                else
 #endif
-                AssetInfo ab = GetAssetInfoFromAssetBundle(assetName);
-                if (IsLegal(ref ab))
                 {
-                    AssetBundleManager.Instance.UnloadAsync(ab.AssetBundlePath, unloadAllLoadedObjects, callback);
+                    AssetInfo local = GetAssetInfoFromAssetBundle(assetName);
+                    AssetInfo remote = GetAssetInfoFromAssetBundle(assetName, true);
+                    if (IsLegal(ref local)) ReleaseBundle(local.AssetBundlePath);
+                    if (remote.AssetBundlePath != local.AssetBundlePath && IsLegal(ref remote))
+                        ReleaseBundle(remote.AssetBundlePath);
                 }
-                AssetInfo abRemote = GetAssetInfoFromAssetBundle(assetName, true);
-                if (IsLegal(ref abRemote))
+
+                if (!string.IsNullOrEmpty(resourcePath))
                 {
-                    AssetBundleManager.Instance.UnloadAsync(abRemote.AssetBundlePath, unloadAllLoadedObjects, callback);
+                    if (asyncUnload)
+                    {
+                        remaining++;
+                        ResourcesManager.Instance.UnloadAsync(resourcePath, unloadAll, Finished);
+                    }
+                    else ResourcesManager.Instance.Unload(resourcePath, unloadAll);
                 }
-                AssetInfo res = GetAssetInfoFromResource(assetName);
-                if (IsLegal(ref res))
-                {
-                    ResourcesManager.Instance.Unload(res.AssetPath[0], unloadAllLoadedObjects);
-                    callback?.Invoke();
-                }
+                Finished();
             }
 
             /// <summary>
@@ -1943,39 +1945,24 @@ namespace F8Framework.Core
             /// <param name="callback">异步卸载完成时的回调函数。</param>
             public void UnloadUnusedAsync(bool unloadAllLoadedObjects = true, AssetBundleLoader.OnUnloadFinished callback = null)
             {
+                void Collect()
+                {
+                    AsyncOperation op = Resources.UnloadUnusedAssets();
+                    if (op != null) op.completed += _ => callback?.Invoke();
+                    else callback?.Invoke();
+                }
+
+                void ReleaseResources() => ResourcesManager.Instance.UnloadUnusedAsync(unloadAllLoadedObjects, Collect);
 #if UNITY_EDITOR
                 if (IsEditorMode)
                 {
-                    ResourcesManager.Instance.UnloadUnused(unloadAllLoadedObjects);
-                    AsyncOperation editorOp = Resources.UnloadUnusedAssets();
-                    if (editorOp != null)
-                    {
-                        editorOp.completed += _ => callback?.Invoke();
-                    }
-                    else
-                    {
-                        callback?.Invoke();
-                    }
+                    ReleaseResources();
                     return;
                 }
 #endif
-                AssetBundleManager.Instance.UnloadUnusedAsync(
-                    unloadAllLoadedObjects,
-                    () =>
-                    {
-                        ResourcesManager.Instance.UnloadUnused(unloadAllLoadedObjects);
-                        AsyncOperation op = Resources.UnloadUnusedAssets();
-                        if (op != null)
-                        {
-                            op.completed += _ => callback?.Invoke();
-                        }
-                        else
-                        {
-                            callback?.Invoke();
-                        }
-                    });
+                AssetBundleManager.Instance.UnloadUnusedAsync(unloadAllLoadedObjects, ReleaseResources);
             }
-            
+
             /// <summary>
             /// 通过资源名称获取加载器的加载进度。
             /// 正常值范围从 0 到 1。

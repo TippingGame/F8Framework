@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -14,7 +15,12 @@ namespace F8Framework.Core
         public string resourcePath = "";
         private Object resouceObject;
         private Dictionary<string, Object> resouceObjects = new Dictionary<string, Object>();
+        private readonly List<Action<Object>> loadCompletedCallbacks = new List<Action<Object>>();
+        private readonly List<Action> clearCompletedCallbacks = new List<Action>();
         private int refCount;
+        private bool clearPending;
+        private bool forceClearPending;
+        private bool invokingLoadCallbacks;
         
         public LoaderType loadType;
         public LoaderState resourceLoadState;
@@ -51,11 +57,17 @@ namespace F8Framework.Core
         /// <param name="resourcePath">资源文件夹的相对路径。</param>
         public virtual void Init(string resourcePath)
         {
+            released = false;
             this.resourcePath = resourcePath;
             loadType = LoaderType.NONE;
             resourceLoadState = LoaderState.NONE;
             resourceLoadRequest = null;
             refCount = 0;
+            loadCompletedCallbacks.Clear();
+            clearCompletedCallbacks.Clear();
+            clearPending = false;
+            forceClearPending = false;
+            invokingLoadCallbacks = false;
         }
 
         /// <summary>
@@ -68,17 +80,29 @@ namespace F8Framework.Core
             string resourcePath, 
             Object obj)
         {
+            released = false;
             this.resourcePath = resourcePath;
             loadType = LoaderType.SYNC;
             resouceObject = obj;
             resourceLoadState = LoaderState.FINISHED;
             resourceLoadRequest = null;
             refCount = 0;
+            resouceObjects.Clear();
+            loadCompletedCallbacks.Clear();
+            clearCompletedCallbacks.Clear();
+            clearPending = false;
+            forceClearPending = false;
+            invokingLoadCallbacks = false;
         }
 
         public int Retain()
         {
-            return ++refCount;
+            int count = ++refCount;
+            if (count > 0 && !forceClearPending)
+            {
+                clearPending = false;
+            }
+            return count;
         }
 
         public int Release()
@@ -174,6 +198,7 @@ namespace F8Framework.Core
                 }
             }
 
+            released = false;
             loadType = LoaderType.SYNC;
             resourceLoadState = LoaderState.WORKING;
             resouceObject = Resources.Load<T>(resourcePath);
@@ -196,6 +221,7 @@ namespace F8Framework.Core
                 }
             }
 
+            released = false;
             loadType = LoaderType.SYNC;
             resourceLoadState = LoaderState.WORKING;
             resouceObject = Resources.Load(resourcePath, resourceType);
@@ -217,6 +243,7 @@ namespace F8Framework.Core
                 }
             }
 
+            released = false;
             loadType = LoaderType.SYNC;
             resourceLoadState = LoaderState.WORKING;
             resouceObject = Resources.Load(resourcePath);
@@ -237,6 +264,12 @@ namespace F8Framework.Core
                 bool missingAsset = !resouceObject;
                 bool wrongType = !missingAsset && resouceObject.GetType() != typeof(T);
 
+                if (!missingAsset && !wrongType)
+                {
+                    callback?.Invoke(resouceObject as T);
+                    return;
+                }
+
                 if (missingAsset || wrongType)
                 {
                     resourceLoadState = LoaderState.NONE;
@@ -245,34 +278,14 @@ namespace F8Framework.Core
             
             if (resourceLoadState == LoaderState.NONE)
             {
+                released = false;
                 loadType = LoaderType.ASYNC;
                 resourceLoadState = LoaderState.WORKING;
                 resourceLoadRequest = Resources.LoadAsync<T>(resourcePath);
-                resourceLoadRequest.completed +=
-                    ao => {
-                        resouceObject = resourceLoadRequest.asset;
-                        resourceLoadState = LoaderState.FINISHED;
+                resourceLoadRequest.completed += OnResourceLoadCompleted;
+            }
 
-                        T t = resouceObject as T;
-                        End(t);
-                    };
-            }
-            else if (resourceLoadState == LoaderState.WORKING)
-            {
-                loadType = LoaderType.ASYNC;
-                resourceLoadRequest.completed +=
-                    ao => {
-                        T t = resourceLoadRequest.asset as T;
-                        End(t);
-                    };
-            }
-            
-            void End(T o = null)
-            {
-                if (callback != null)
-                    callback(o);
-                base.OnComplete();
-            }
+            loadCompletedCallbacks.Add(asset => callback?.Invoke(asset as T));
         }
 
         /// <summary>
@@ -287,6 +300,12 @@ namespace F8Framework.Core
                 bool missingAsset = !resouceObject;
                 bool wrongType = !missingAsset && resouceObject.GetType() != resourceType;
 
+                if (!missingAsset && !wrongType)
+                {
+                    callback?.Invoke(resouceObject);
+                    return;
+                }
+
                 if (missingAsset || wrongType)
                 {
                     resourceLoadState = LoaderState.NONE;
@@ -295,40 +314,25 @@ namespace F8Framework.Core
             
             if (resourceLoadState == LoaderState.NONE)
             {
+                released = false;
                 loadType = LoaderType.ASYNC;
                 resourceLoadState = LoaderState.WORKING;
                 resourceLoadRequest = Resources.LoadAsync(resourcePath, resourceType);
-                resourceLoadRequest.completed +=
-                    ao => {
-                        resouceObject = resourceLoadRequest.asset;
-                        resourceLoadState = LoaderState.FINISHED;
-
-                        if (resourceType.IsAssignableFrom(resouceObject.GetType()))
-                        {
-                            End(resouceObject);
-                        }
-                        else
-                        {
-                            LogF8.LogError("与输入的资产类型不一致：" + resourcePath);
-                            End();
-                        }
-                    };
-            }
-            else if (resourceLoadState == LoaderState.WORKING)
-            {
-                loadType = LoaderType.ASYNC;
-                resourceLoadRequest.completed +=
-                    ao => {
-                        End(resourceLoadRequest.asset);
-                    };
+                resourceLoadRequest.completed += OnResourceLoadCompleted;
             }
 
-            void End(Object o = null)
+            loadCompletedCallbacks.Add(asset =>
             {
-                if (callback != null)
-                    callback(o);
-                base.OnComplete();
-            }
+                if (asset != null && !resourceType.IsAssignableFrom(asset.GetType()))
+                {
+                    LogF8.LogError("与输入的资产类型不一致：" + resourcePath);
+                    callback?.Invoke(null);
+                }
+                else
+                {
+                    callback?.Invoke(asset);
+                }
+            });
         }
         
         /// <summary>
@@ -341,6 +345,12 @@ namespace F8Framework.Core
             {
                 bool missingAsset = !resouceObject;
 
+                if (!missingAsset)
+                {
+                    callback?.Invoke(resouceObject);
+                    return;
+                }
+
                 if (missingAsset)
                 {
                     resourceLoadState = LoaderState.NONE;
@@ -349,30 +359,48 @@ namespace F8Framework.Core
             
             if (resourceLoadState == LoaderState.NONE)
             {
+                released = false;
                 loadType = LoaderType.ASYNC;
                 resourceLoadState = LoaderState.WORKING;
                 resourceLoadRequest = Resources.LoadAsync(resourcePath);
-                resourceLoadRequest.completed +=
-                    ao => {
-                        resouceObject = resourceLoadRequest.asset;
-                        resourceLoadState = LoaderState.FINISHED;
-                        End(resouceObject);
-                    };
+                resourceLoadRequest.completed += OnResourceLoadCompleted;
             }
-            else if (resourceLoadState == LoaderState.WORKING)
+
+            loadCompletedCallbacks.Add(asset => callback?.Invoke(asset));
+        }
+
+        private void OnResourceLoadCompleted(AsyncOperation operation)
+        {
+            // 同步读取可能在异步请求途中把状态改为 FINISHED，实际请求以 Unity 的回调为准。
+            Object loadedAsset = ((ResourceRequest)operation).asset;
+            resourceLoadRequest = null;
+            resouceObject = loadedAsset;
+            resourceLoadState = LoaderState.FINISHED;
+
+            Action<Object>[] callbacks = loadCompletedCallbacks.ToArray();
+            loadCompletedCallbacks.Clear();
+            invokingLoadCallbacks = true;
+            foreach (Action<Object> callback in callbacks)
             {
-                loadType = LoaderType.ASYNC;
-                resourceLoadRequest.completed +=
-                    ao => {
-                        End(resourceLoadRequest.asset);
-                    };
+                try
+                {
+                    callback?.Invoke(loadedAsset);
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception);
+                }
             }
-            
-            void End(Object o = null)
+
+            try
             {
-                if (callback != null)
-                    callback(o);
                 base.OnComplete();
+            }
+            finally
+            {
+                invokingLoadCallbacks = false;
+                if (!IsLoadInProgress)
+                    CompletePendingClear();
             }
         }
         
@@ -394,6 +422,7 @@ namespace F8Framework.Core
                 }
             }
             
+            released = false;
             loadType = LoaderType.SYNC;
             resourceLoadState = LoaderState.WORKING;
             Object _resouceObject = null;
@@ -464,6 +493,60 @@ namespace F8Framework.Core
         /// </summary>
         public void Clear()
         {
+            Clear(null, true);
+        }
+
+        public void Clear(Action callback, bool force = true)
+        {
+            if (callback != null)
+            {
+                clearCompletedCallbacks.Add(callback);
+            }
+
+            if (IsLoadInProgress || invokingLoadCallbacks)
+            {
+                clearPending = true;
+                forceClearPending |= force;
+                return;
+            }
+
+            ClearImmediately();
+            CompleteClearCallbacks();
+        }
+
+        private void CompletePendingClear()
+        {
+            if (clearPending && (forceClearPending || refCount <= 0))
+            {
+                ClearImmediately();
+            }
+            else
+            {
+                clearPending = false;
+            }
+
+            CompleteClearCallbacks();
+        }
+
+        private void CompleteClearCallbacks()
+        {
+            Action[] callbacks = clearCompletedCallbacks.ToArray();
+            clearCompletedCallbacks.Clear();
+            foreach (Action callback in callbacks)
+            {
+                try
+                {
+                    callback?.Invoke();
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception);
+                }
+            }
+        }
+
+        private void ClearImmediately()
+        {
             if(resouceObject != null && !(resouceObject is GameObject))
                 Resources.UnloadAsset(resouceObject);
             resouceObject = null;
@@ -473,11 +556,16 @@ namespace F8Framework.Core
                     Resources.UnloadAsset(re);
             }
             resouceObjects.Clear();
+            released = true;
             loadType = LoaderType.NONE;
             resourceLoadState = LoaderState.NONE;
             resourceLoadRequest = null;
             refCount = 0;
+            clearPending = false;
+            forceClearPending = false;
         }
+
+        public bool IsLoadInProgress => resourceLoadRequest != null;
 
         /// <summary>
         /// 加载的资源对象。
@@ -526,6 +614,7 @@ namespace F8Framework.Core
         {
             get
             {
+                if (IsLoadFinished) return 1f;
                 switch (loadType)
                 {
                     case LoaderType.SYNC:

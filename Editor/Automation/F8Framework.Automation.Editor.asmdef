@@ -1,0 +1,18 @@
+{
+    "name": "F8Framework.Automation.Editor",
+    "rootNamespace": "F8Framework.Automation",
+    "references": [
+        "UnityEditor.TestRunner",
+        "UnityEngine.TestRunner"
+    ],
+    "includePlatforms": ["Editor"],
+    "defineConstraints": ["F8_HAS_TEST_FRAMEWORK"],
+    "versionDefines": [
+        {
+            "name": "com.unity.test-framework",
+            "expression": "1.1.0",
+            "define": "F8_HAS_TEST_FRAMEWORK"
+        }
+    ],
+    "autoReferenced": false
+}

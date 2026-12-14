@@ -1,0 +1,25 @@
+{
+    "name": "F8Framework.AssetManager.PlayModeTests",
+    "rootNamespace": "F8Framework.AssetManager.PlayModeTests",
+    "references": [
+        "F8Framework.Core"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": ["F8_HAS_TEST_FRAMEWORK"],
+    "versionDefines": [
+        {
+            "name": "com.unity.test-framework",
+            "expression": "1.1.0",
+            "define": "F8_HAS_TEST_FRAMEWORK"
+        }
+    ],
+    "noEngineReferences": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

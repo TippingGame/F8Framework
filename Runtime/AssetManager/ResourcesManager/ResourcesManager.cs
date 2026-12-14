@@ -199,17 +199,49 @@ namespace F8Framework.Core
         /// <param name="unloadAllLoadedObjects"></param>
         public void Unload(string resourcePath, bool unloadAllLoadedObjects = false)
         {
-            if (resourceLoaders.TryGetValue(resourcePath, out ResourcesLoader loader))
-            {
-                if (loader.Release() > 0)
-                    return;
+            UnloadAsync(resourcePath, unloadAllLoadedObjects);
+        }
 
-                if (unloadAllLoadedObjects)
-                {
-                    loader.Clear();
-                    resourceLoaders.Remove(resourcePath);
-                }
+        public void UnloadAsync(string resourcePath, bool unloadAllLoadedObjects = false,
+            AssetBundleLoader.OnUnloadFinished callback = null)
+        {
+            if (string.IsNullOrEmpty(resourcePath) || !resourceLoaders.TryGetValue(resourcePath, out var loader)
+                || loader.Release() > 0)
+            {
+                callback?.Invoke();
+                return;
             }
+
+            if (!unloadAllLoadedObjects)
+            {
+                // 只释放引用，资源保留至 UnloadUnused。
+                if (callback != null) loader.SetOnCompleted(() => callback());
+                return;
+            }
+
+            ClearUnused(resourcePath, loader, callback);
+        }
+
+        private void ClearUnused(string path, ResourcesLoader loader, AssetBundleLoader.OnUnloadFinished callback = null)
+        {
+            if (loader != null && loader.RefCount > 0)
+            {
+                callback?.Invoke();
+                return;
+            }
+
+            void Finished()
+            {
+                if ((loader == null || loader.RefCount <= 0) &&
+                    resourceLoaders.TryGetValue(path, out var current) && ReferenceEquals(current, loader))
+                {
+                    resourceLoaders.Remove(path);
+                }
+                callback?.Invoke();
+            }
+
+            if (loader == null) Finished();
+            else loader.Clear(Finished, force: false);
         }
 
         /// <summary>
@@ -283,26 +315,7 @@ namespace F8Framework.Core
         /// <param name="unloadAllLoadedObjects">完全卸载。</param>
         public void UnloadUnused(bool unloadAllLoadedObjects = true)
         {
-            if (!unloadAllLoadedObjects)
-                return;
-
-            List<string> keys = new List<string>();
-            foreach (var kv in resourceLoaders)
-            {
-                if (kv.Value == null || kv.Value.RefCount <= 0)
-                {
-                    keys.Add(kv.Key);
-                }
-            }
-
-            foreach (string key in keys)
-            {
-                if (resourceLoaders.TryGetValue(key, out ResourcesLoader loader))
-                {
-                    loader?.Clear();
-                    resourceLoaders.Remove(key);
-                }
-            }
+            UnloadUnusedAsync(unloadAllLoadedObjects);
         }
 
         /// <summary>
@@ -314,8 +327,35 @@ namespace F8Framework.Core
             bool unloadAllLoadedObjects = true,
             AssetBundleLoader.OnUnloadFinished callback = null)
         {
-            UnloadUnused(unloadAllLoadedObjects);
-            callback?.Invoke();
+            if (!unloadAllLoadedObjects)
+            {
+                callback?.Invoke();
+                return;
+            }
+
+            List<KeyValuePair<string, ResourcesLoader>> unloadTargets = new List<KeyValuePair<string, ResourcesLoader>>();
+            foreach (var pair in resourceLoaders)
+            {
+                if (pair.Value == null || pair.Value.RefCount <= 0)
+                {
+                    unloadTargets.Add(pair);
+                }
+            }
+
+            if (unloadTargets.Count == 0)
+            {
+                callback?.Invoke();
+                return;
+            }
+
+            int remaining = unloadTargets.Count;
+            foreach (var pair in unloadTargets)
+            {
+                ClearUnused(pair.Key, pair.Value, () =>
+                {
+                    if (--remaining == 0) callback?.Invoke();
+                });
+            }
         }
 
         /// <summary>
@@ -547,7 +587,7 @@ namespace F8Framework.Core
         {
             foreach (var loader in resourceLoaders.Values)
             {
-                loader.Clear();
+                loader.Clear(null, force: true);
             }
 
             resourceLoaders.Clear();

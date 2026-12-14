@@ -11,22 +11,28 @@ namespace F8Framework.Core
     {
         public virtual bool LoaderSuccess => false;
         public virtual float Progress => 0f;
+        // 等待完成和仍持有资源是两件事。提前释放的句柄也必须结束 yield / await。
+        protected bool released;
+        public bool IsCompleted => LoaderSuccess || released;
+        internal static BaseLoader Empty => new BaseLoader { released = true };
+
         private Action onComplete;
         
         protected virtual void OnComplete()
         {
-            onComplete?.Invoke();
+            var callbacks = onComplete;
             onComplete = null;
+            callbacks?.Invoke();
         }
         public void SetOnCompleted(Action onComplete)
         {
-            if (LoaderSuccess)
+            if (IsCompleted)
             {
                 onComplete?.Invoke();
                 return;
             }
 
-            this.onComplete = onComplete;
+            this.onComplete += onComplete;
         }
         
         public virtual T GetAssetObject<T>(string subAssetName = null) where T : Object
@@ -51,14 +57,14 @@ namespace F8Framework.Core
         
         bool IEnumerator.MoveNext()
         {
-            return !LoaderSuccess;
+            return !IsCompleted;
         }
 
         object IEnumerator.Current
         {
             get
             {
-                if (LoaderSuccess)
+                if (IsCompleted)
                 {
                     LogF8.LogError("加载已完成，请使用GetAssetObject方法获取资产！");
                 }
@@ -85,7 +91,7 @@ namespace F8Framework.Core
             this.loader = loader;
         }
 
-        public bool IsCompleted => loader.LoaderSuccess;  // 判断是否完成
+        public bool IsCompleted => loader.IsCompleted;  // 判断是否完成
 
         // 必须实现 INotifyCompletion 接口
         public void OnCompleted(Action continuation)
