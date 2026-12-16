@@ -9,6 +9,14 @@ namespace F8Framework.Core
         {
             private readonly Queue<IReference> _mReferences;
             private readonly Type _mReferenceType;
+            private HashSet<IReference> _clearing;
+
+            private sealed class IdentityComparer : IEqualityComparer<IReference>
+            {
+                public bool Equals(IReference x, IReference y) => ReferenceEquals(x, y);
+                public int GetHashCode(IReference obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+            }
+
             private int _mUsingReferenceCount;
             private int _mAcquireReferenceCount;
             private int _mReleaseReferenceCount;
@@ -90,52 +98,78 @@ namespace F8Framework.Core
                     return null;
                 }
 
-                _mUsingReferenceCount++;
-                _mAcquireReferenceCount++;
                 lock (_mReferences)
                 {
+                    _mUsingReferenceCount++;
+                    _mAcquireReferenceCount++;
                     if (_mReferences.Count > 0)
                     {
                         return (T)_mReferences.Dequeue();
                     }
+                    _mAddReferenceCount++;
                 }
 
-                _mAddReferenceCount++;
                 return new T();
             }
 
             public IReference Acquire()
             {
-                _mUsingReferenceCount++;
-                _mAcquireReferenceCount++;
                 lock (_mReferences)
                 {
+                    _mUsingReferenceCount++;
+                    _mAcquireReferenceCount++;
                     if (_mReferences.Count > 0)
                     {
                         return _mReferences.Dequeue();
                     }
+                    _mAddReferenceCount++;
                 }
 
-                _mAddReferenceCount++;
                 return (IReference)Activator.CreateInstance(_mReferenceType);
+            }
+
+            private bool TryBeginRelease(IReference reference)
+            {
+                lock (_mReferences)
+                {
+                    foreach (var pooled in _mReferences)
+                    {
+                        if (ReferenceEquals(pooled, reference)) return false;
+                    }
+                    _clearing ??= new HashSet<IReference>(new IdentityComparer());
+                    return _clearing.Add(reference);
+                }
             }
 
             public void Release(IReference reference)
             {
-                reference.Clear();
-                lock (_mReferences)
+                bool strict = _mEnableStrictCheck;
+                if (strict && !TryBeginRelease(reference))
                 {
-                    if (_mEnableStrictCheck && _mReferences.Contains(reference))
-                    {
-                        LogF8.LogError("The reference has been released.");
-                        return;
-                    }
-
-                    _mReferences.Enqueue(reference);
+                    LogF8.LogError("The reference has been released.");
+                    return;
                 }
 
-                _mReleaseReferenceCount++;
-                _mUsingReferenceCount--;
+                // Clear 可能调用业务代码或再次归还引用，不能在队列锁内执行。
+                bool cleared = false;
+                try
+                {
+                    reference.Clear();
+                    cleared = true;
+                }
+                finally
+                {
+                    lock (_mReferences)
+                    {
+                        if (strict) _clearing.Remove(reference);
+                        if (cleared)
+                        {
+                            _mReferences.Enqueue(reference);
+                            _mReleaseReferenceCount++;
+                            _mUsingReferenceCount--;
+                        }
+                    }
+                }
             }
 
             public void Add<T>(int count) where T : class, IReference, new()

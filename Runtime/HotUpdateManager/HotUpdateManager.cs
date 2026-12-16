@@ -760,9 +760,9 @@ namespace F8Framework.Core
 
         public void OnTermination()
         {
-            hotUpdateDownloader.CancelDownload();
+            hotUpdateDownloader?.CancelDownload();
             hotUpdateDownloader = null;
-            packageDownloader.CancelDownload();
+            packageDownloader?.CancelDownload();
             packageDownloader = null;
             base.Destroy();
         }

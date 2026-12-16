@@ -90,7 +90,7 @@ namespace F8Framework.Core
                         {
                             _timerId = 0;
                         }
-                        OnComplete?.Invoke();
+                        NotifyComplete();
                     }
                 );
                 _timerId = timerId;
@@ -111,7 +111,14 @@ namespace F8Framework.Core
             _timerId = 0;
             Tween.Instance?.CancelTween(AudioTween);
             MusicSource.Stop();
-            OnComplete?.Invoke();
+            NotifyComplete();
+        }
+
+        private void NotifyComplete()
+        {
+            var callback = OnComplete;
+            OnComplete = null;
+            callback?.Invoke();
         }
         
         public void Pause()

@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace F8Framework.Core
@@ -8,10 +7,7 @@ namespace F8Framework.Core
     {
         public static class Text
         {
-            [ThreadStatic] //每个静态类型字段对于每一个线程都是唯一的
-            static StringBuilder stringBuilderCache = new StringBuilder(1024);
-
-            static char[] stringConstant =
+            static readonly char[] stringConstant =
             {
                 '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
                 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u',
@@ -22,28 +18,13 @@ namespace F8Framework.Core
 
             public static string GetSizeText(long size)
             {
-
-                double KB = 1024;
-                double MB = 1024 * KB;
-                double GB = 1024 * MB;
-
-                double gb = (double)size / (double)GB;
-                double mb = (double)size / (double)MB;
-                double kb = (double)size / (double)KB;
-                if (gb > 1)
-                {
-                    return string.Format("{0:#.3}gb", gb);
-                }
-                else if (mb > 1)
-                {
-                    return string.Format("{0:#.#}mb", mb);
-                }
-                else if (kb > 1)
-                {
-                    return string.Format("{0:#.#}kb", kb);
-                }
-
-                return string.Format("{0:0.#}b", kb);
+                const double KB = 1024;
+                const double MB = 1024 * KB;
+                const double GB = 1024 * MB;
+                if (size >= GB) return $"{size / GB:0.###}gb";
+                if (size >= MB) return $"{size / MB:0.#}mb";
+                if (size >= KB) return $"{size / KB:0.#}kb";
+                return $"{size}b";
             }
 
             /// <summary>
@@ -53,14 +34,14 @@ namespace F8Framework.Core
             /// <returns>生成的随机字符串</returns>
             public static string GenerateRandomString(int length)
             {
-                stringBuilderCache.Clear();
-                Random rd = new Random();
+                if (length <= 0) return string.Empty;
+                var characters = new char[length];
+                var random = new Random();
                 for (int i = 0; i < length; i++)
                 {
-                    stringBuilderCache.Append(stringConstant[rd.Next(62)]);
+                    characters[i] = stringConstant[random.Next(stringConstant.Length)];
                 }
-
-                return stringBuilderCache.ToString();
+                return new string(characters);
             }
 
             public static string Append(params object[] args)
@@ -70,14 +51,7 @@ namespace F8Framework.Core
                     throw new ArgumentNullException("Append is invalid.");
                 }
 
-                stringBuilderCache.Clear();
-                int length = args.Length;
-                for (int i = 0; i < length; i++)
-                {
-                    stringBuilderCache.Append(args[i]);
-                }
-
-                return stringBuilderCache.ToString();
+                return string.Concat(args);
             }
 
             /// <summary>
@@ -89,14 +63,7 @@ namespace F8Framework.Core
             {
                 if (strings == null)
                     throw new ArgumentNullException("Combine is invalid.");
-                stringBuilderCache.Length = 0;
-                int length = strings.Length;
-                for (int i = 0; i < length; i++)
-                {
-                    stringBuilderCache.Append(strings[i]);
-                }
-
-                return stringBuilderCache.ToString();
+                return string.Concat(strings);
             }
 
             /// <summary>

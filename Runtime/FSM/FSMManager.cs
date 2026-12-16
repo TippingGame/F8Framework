@@ -17,7 +17,7 @@ namespace F8Framework.Core
         Dictionary<string, FSMGroup> fsmGroupDict;
         
         // FSM 缓存列表
-        List<FSMBase> fsmCache = new List<FSMBase>();
+        readonly List<FSMBase> fsmCache = new List<FSMBase>();
         
         // 获取 FSM 数量
         public int FSMCount { get { return fsmDict.Count; } }
@@ -108,38 +108,27 @@ namespace F8Framework.Core
         // 创建 FSM
         public IFSM<T> CreateFSM<T>(string name, T owner, string fsmGroupName, Blackboard blackboard, IList<FSMState<T>> states) where T : class
         {
-            Type type = typeof(T);
-            FSM<T> fsm = default;
-            var fsmKey = new TypeStringPair(type, name);
-            if (string.IsNullOrEmpty(fsmGroupName))
-            {
-                if (fsmDict.ContainsKey(fsmKey))
-                    throw new ArgumentException($"FSMManager : FSM {type} 已存在");
-                fsm = FSM<T>.Create(name, owner, blackboard, states);
-                fsmDict.Add(fsmKey, fsm);
-            }
-            else
-            {
-                fsm = FSM<T>.Create(name, owner, blackboard, states);
-                fsm.GroupName = fsmGroupName;
-                if (HasFSMGroup(fsmGroupName))
-                {
-                    if (fsmGroupDict[fsmGroupName].HasFSM(fsmKey))
-                        fsm.Shutdown();
-                    else
-                        fsmGroupDict[fsmGroupName].AddFSM(fsmKey, fsm);
-                }
-                else
-                {
-                    var fsmGroup = ReferencePool.Acquire<FSMGroup>();
-                    fsmGroup.GroupName = fsmGroupName;
-                    fsmGroup.AddFSM(fsmKey, fsm);
-                    fsmGroupDict.Add(fsmGroupName, fsmGroup);
-                }
-            }
+            // 主表统一管理查询、轮询和销毁，分组只保留同一实例的索引。
+            var key = new TypeStringPair(typeof(T), name);
+            if (fsmDict.ContainsKey(key))
+                throw new ArgumentException($"FSMManager : FSM {typeof(T)} 已存在");
+            var fsm = FSM<T>.Create(name, owner, blackboard, states);
+            fsmDict.Add(key, fsm);
+            if (!string.IsNullOrEmpty(fsmGroupName)) GetOrCreateGroup(fsmGroupName).AddFSM(key, fsm);
             return fsm;
         }
-        
+
+        private FSMGroup GetOrCreateGroup(string name)
+        {
+            if (!fsmGroupDict.TryGetValue(name, out var group))
+            {
+                group = ReferencePool.Acquire<FSMGroup>();
+                group.GroupName = name;
+                fsmGroupDict.Add(name, group);
+            }
+            return group;
+        }
+
         // 创建 FSM
         public IFSM<T> CreateFSM<T>(string name, T owner, string fsmGroupName, params FSMState<T>[] states) where T : class
         {
@@ -149,38 +138,9 @@ namespace F8Framework.Core
         // 创建 FSM
         public IFSM<T> CreateFSM<T>(string name, T owner, string fsmGroupName, Blackboard blackboard, params FSMState<T>[] states) where T : class
         {
-            Type type = typeof(T);
-            FSM<T> fsm = default;
-            var fsmKey = new TypeStringPair(type, name);
-            if (string.IsNullOrEmpty(fsmGroupName))
-            {
-                if (fsmDict.ContainsKey(fsmKey))
-                    throw new ArgumentException($"FSMManager : FSM {type} 已存在");
-                fsm = FSM<T>.Create(name, owner, blackboard, states);
-                fsmDict.Add(fsmKey, fsm);
-            }
-            else
-            {
-                fsm = FSM<T>.Create(name, owner, blackboard, states);
-                fsm.GroupName = fsmGroupName;
-                if (HasFSMGroup(fsmGroupName))
-                {
-                    if (fsmGroupDict[fsmGroupName].HasFSM(fsmKey))
-                        fsm.Shutdown();
-                    else
-                        fsmGroupDict[fsmGroupName].AddFSM(fsmKey, fsm);
-                }
-                else
-                {
-                    var fsmGroup = ReferencePool.Acquire<FSMGroup>();
-                    fsmGroup.GroupName = fsmGroupName;
-                    fsmGroup.AddFSM(fsmKey, fsm);
-                    fsmGroupDict.Add(fsmGroupName, fsmGroup);
-                }
-            }
-            return fsm;
+            return CreateFSM(name, owner, fsmGroupName, blackboard, (IList<FSMState<T>>)states);
         }
-        
+
         // 销毁 FSM
         public void DestoryFSM<T>(string name = "") where T : class
         {
@@ -190,23 +150,18 @@ namespace F8Framework.Core
         // 销毁 FSM
         public void DestoryFSM(Type type, string name = "")
         {
-            FSMBase fsm = null;
-            var fsmKey = new TypeStringPair(type, name);
-            if (fsmDict.TryGetValue(fsmKey, out fsm))
+            var key = new TypeStringPair(type, name);
+            if (!fsmDict.TryRemove(key, out var fsm)) return;
+            if (!string.IsNullOrEmpty(fsm.GroupName))
+                fsmGroupDict[fsm.GroupName].RemoveFSM(key);
+            // 必须在归还对象之前失效快照，防止同一帧从池中取出的新状态机被提前轮询。
+            for (int i = 0; i < fsmCache.Count; i++)
             {
-                fsm.Shutdown();
-                fsmDict.Remove(fsmKey);
-                var fsmGroupName = fsm.GroupName;
-
-                if (!string.IsNullOrEmpty(fsmGroupName))
-                {
-                    fsmGroupDict.TryGetValue(fsmGroupName, out var group);
-                    group.RemoveFSM(fsmKey);
-                }
-                fsm.GroupName = null;
+                if (ReferenceEquals(fsmCache[i], fsm)) fsmCache[i] = null;
             }
+            fsm.Shutdown();
         }
-        
+
         // 查找 FSM 群组
         public bool PeekFSMGroup(string fsmGroupName, out IFSMGroup fsmGroup)
         {
@@ -238,14 +193,11 @@ namespace F8Framework.Core
         public void SetFSMGroup<T>(string name, string fsmGroupName) where T : class
         {
             var fsmKey = new TypeStringPair(typeof(T), name);
-            fsmDict.TryGetValue(fsmKey, out var fsm);
+            if (!fsmDict.TryGetValue(fsmKey, out var fsm) || fsm.GroupName == fsmGroupName) return;
             if (!string.IsNullOrEmpty(fsm.GroupName))
-            {
-                fsmGroupDict.TryGetValue(fsm.GroupName, out var group);
-                group?.RemoveFSM(fsmKey);
-            }
-            fsmGroupDict.TryGetValue(fsmGroupName, out var newGroup);
-            newGroup?.AddFSM(fsmKey, fsm);
+                fsmGroupDict[fsm.GroupName].RemoveFSM(fsmKey);
+            if (!string.IsNullOrEmpty(fsmGroupName))
+                GetOrCreateGroup(fsmGroupName).AddFSM(fsmKey, fsm);
         }
         
         // 设置 FSM 群组
@@ -257,26 +209,12 @@ namespace F8Framework.Core
         // 销毁所有 FSM
         public void DestoryAllFSM()
         {
-            if (fsmDict.Count > 0)
-            {
-                foreach (var fsm in fsmDict)
-                {
-                    fsm.Value.Shutdown();
-                    fsm.Value.GroupName = string.Empty;
-                }
-            }
-            fsmCache.Clear();
-            if (fsmGroupDict.Count > 0)
-            {
-                foreach (var fsmGroup in fsmGroupDict.Values)
-                {
-                    ReferencePool.Release(fsmGroup);
-                }
-            }
-            fsmCache.Clear();
+            var removed = fsmDict.Values.ToArray();
             fsmDict.Clear();
+            for (int i = 0; i < fsmCache.Count; i++) fsmCache[i] = null;
+            foreach (var group in fsmGroupDict.Values) ReferencePool.Release(group);
             fsmGroupDict.Clear();
-            ReferencePool.RemoveAll<FSMGroup>();
+            foreach (var fsm in removed) fsm.Shutdown();
         }
         
         // 在初始化时调用
@@ -287,27 +225,29 @@ namespace F8Framework.Core
         }
 
         // 在更新时调用
-        public void OnUpdate()
-        {
-            foreach (var fsm in fsmDict)
-            {
-                fsm.Value.OnRefresh();
-            }
-        }
+        public void OnUpdate() => Refresh(fsm => fsm.OnRefresh());
 
-        public void OnLateUpdate()
-        {
-            foreach (var fsm in fsmDict)
-            {
-                fsm.Value.OnLateRefresh();
-            }
-        }
+        public void OnLateUpdate() => Refresh(fsm => fsm.OnLateRefresh());
 
-        public void OnFixedUpdate()
+        public void OnFixedUpdate() => Refresh(fsm => fsm.OnFixedRefresh());
+
+        private void Refresh(Action<FSMBase> tick)
         {
-            foreach (var fsm in fsmDict)
+            // 每次只遍历进入时存在的状态机。嵌套轮询使用同一缓存的不同区间。
+            int start = fsmCache.Count;
+            fsmCache.AddRange(fsmDict.Values);
+            int end = fsmCache.Count;
+            try
             {
-                fsm.Value.OnFixedRefresh();
+                for (int i = start; i < end; i++)
+                {
+                    var fsm = fsmCache[i];
+                    if (fsm != null) tick(fsm);
+                }
+            }
+            finally
+            {
+                fsmCache.RemoveRange(start, end - start);
             }
         }
 
@@ -316,7 +256,6 @@ namespace F8Framework.Core
             DestoryAllFSM();
             fsmDict = null;
             fsmGroupDict = null;
-            fsmCache = null;
             base.Destroy();
         }
     }

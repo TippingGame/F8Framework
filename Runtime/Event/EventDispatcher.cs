@@ -80,6 +80,7 @@ namespace F8Framework.Core
 
         public void AddEventListener(int eventId, Action listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -91,6 +92,7 @@ namespace F8Framework.Core
 
         public void AddEventListener<T1>(int eventId, Action<T1> listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData<T1>(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -102,6 +104,7 @@ namespace F8Framework.Core
 
         public void AddEventListener<T1, T2>(int eventId, Action<T1, T2> listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData<T1, T2>(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -113,6 +116,7 @@ namespace F8Framework.Core
 
         public void AddEventListener<T1, T2, T3>(int eventId, Action<T1, T2, T3> listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData<T1, T2, T3>(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -124,6 +128,7 @@ namespace F8Framework.Core
 
         public void AddEventListener<T1, T2, T3, T4>(int eventId, Action<T1, T2, T3, T4> listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData<T1, T2, T3, T4>(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -135,6 +140,7 @@ namespace F8Framework.Core
 
         public void AddEventListener<T1, T2, T3, T4, T5>(int eventId, Action<T1, T2, T3, T4, T5> listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData<T1, T2, T3, T4, T5>(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -146,6 +152,7 @@ namespace F8Framework.Core
 
         public void AddEventListener<T1, T2, T3, T4, T5, T6>(int eventId, Action<T1, T2, T3, T4, T5, T6> listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData<T1, T2, T3, T4, T5, T6>(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -157,6 +164,7 @@ namespace F8Framework.Core
 
         public void AddEventListener<T1, T2, T3, T4, T5, T6, T7>(int eventId, Action<T1, T2, T3, T4, T5, T6, T7> listener, object handle = null)
         {
+            handle ??= this;
             AddEventListenerInternal(eventId, new EventData<T1, T2, T3, T4, T5, T6, T7>(eventId, listener, handle));
             MessageManager.Instance.AddEventListener(eventId, listener, handle);
         }
@@ -168,7 +176,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener(int eventId, Action listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T, T1>(T eventName, Action<T1> listener, object handle = null) where T : Enum, IConvertible
@@ -178,7 +186,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener<T1>(int eventId, Action<T1> listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData<T1>>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData<T1>>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T, T1, T2>(T eventName, Action<T1, T2> listener, object handle = null) where T : Enum, IConvertible
@@ -188,7 +196,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener<T1, T2>(int eventId, Action<T1, T2> listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData<T1, T2>>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData<T1, T2>>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T, T1, T2, T3>(T eventName, Action<T1, T2, T3> listener, object handle = null) where T : Enum, IConvertible
@@ -198,7 +206,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener<T1, T2, T3>(int eventId, Action<T1, T2, T3> listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData<T1, T2, T3>>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData<T1, T2, T3>>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T, T1, T2, T3, T4>(T eventName, Action<T1, T2, T3, T4> listener, object handle = null) where T : Enum, IConvertible
@@ -208,7 +216,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener<T1, T2, T3, T4>(int eventId, Action<T1, T2, T3, T4> listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData<T1, T2, T3, T4>>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData<T1, T2, T3, T4>>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T, T1, T2, T3, T4, T5>(T eventName, Action<T1, T2, T3, T4, T5> listener, object handle = null) where T : Enum, IConvertible
@@ -218,7 +226,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener<T1, T2, T3, T4, T5>(int eventId, Action<T1, T2, T3, T4, T5> listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData<T1, T2, T3, T4, T5>>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData<T1, T2, T3, T4, T5>>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T, T1, T2, T3, T4, T5, T6>(T eventName, Action<T1, T2, T3, T4, T5, T6> listener, object handle = null) where T : Enum, IConvertible
@@ -228,7 +236,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener<T1, T2, T3, T4, T5, T6>(int eventId, Action<T1, T2, T3, T4, T5, T6> listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData<T1, T2, T3, T4, T5, T6>>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData<T1, T2, T3, T4, T5, T6>>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T, T1, T2, T3, T4, T5, T6, T7>(T eventName, Action<T1, T2, T3, T4, T5, T6, T7> listener, object handle = null) where T : Enum, IConvertible
@@ -238,7 +246,7 @@ namespace F8Framework.Core
 
         public void RemoveEventListener<T1, T2, T3, T4, T5, T6, T7>(int eventId, Action<T1, T2, T3, T4, T5, T6, T7> listener, object handle = null)
         {
-            RemoveEventListenerInternal<EventData<T1, T2, T3, T4, T5, T6, T7>>(eventId, eb => eb.Listener == listener && eb.Handle == handle);
+            RemoveEventListenerInternal<EventData<T1, T2, T3, T4, T5, T6, T7>>(eventId, eb => eb.Listener == listener && eb.Handle == (handle ?? this));
         }
 
         public void RemoveEventListener<T>(T eventName)
@@ -248,14 +256,9 @@ namespace F8Framework.Core
 
         public void RemoveEventListener(int eventId)
         {
-            if (events.ContainsKey(eventId) && events[eventId].Count > 0)
-            {
-                events.Remove(eventId);
-                if (ModuleCenter.Contains<MessageManager>())
-                {
-                    MessageManager.Instance.RemoveEventListener(eventId);
-                }
-            }
+            if (!events.TryGetValue(eventId, out var listeners)) return;
+            events.Remove(eventId);
+            foreach (var listener in listeners) RemoveFromMessageManager(listener);
         }
 
         public void DispatchEvent<T>(T eventName) where T : Enum, IConvertible

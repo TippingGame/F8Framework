@@ -108,6 +108,12 @@ namespace F8Framework.Core
                 state.Value.OnTermination(this);
             }
             Name = null;
+            GroupName = null;
+            Pause = false;
+            Owner = null;
+            Blackboard = null;
+            DefaultState = null;
+            onStateChange = null;
             IsDestoryed = true;
             fsmStateDict.Clear();
             currentState = null;
@@ -116,17 +122,7 @@ namespace F8Framework.Core
         // 切换到默认状态
         public void ChangeToDefaultState()
         {
-            if (defaultState == null)
-                return;
-            Type type = defaultState.GetType();
-            if (!stateBaseType.IsAssignableFrom(type))
-                throw new ArgumentException($"状态类型 {type.FullName} 是无效的！");
-            var hasState = PeekState(type, out var state);
-            if (!hasState)
-                return;
-            currentState = state;
-            currentState.OnStateEnter(this);
-            ChangeStateHandler(null, currentState);
+            if (defaultState != null) ChangeState(defaultState.GetType());
         }
         
         // FSM 轮询
@@ -185,6 +181,7 @@ namespace F8Framework.Core
         // 切换到指定类型的状态
         public void ChangeState(Type stateType)
         {
+            if (stateType == null) throw new ArgumentNullException(nameof(stateType));
             FSMState<T> state = null;
             if (!stateBaseType.IsAssignableFrom(stateType))
                 throw new ArgumentException($"状态类型 {stateType.FullName} 是无效的！");
@@ -249,57 +246,34 @@ namespace F8Framework.Core
         }
 
         // 创建 FSM 实例
-        internal static FSM<T> Create(string name, T owner, Blackboard blackboard, params FSMState<T>[] states)
-        {
-            if (states == null || states.Length < 1)
-                throw new ArgumentNullException("FSM owner 是无效的！");
-            // 从引用池获得同类
-            FSM<T> fsm = ReferencePool.Acquire<FSM<T>>();
-            fsm.Name = name;
-            fsm.Blackboard = blackboard;
-            fsm.Owner = owner;
-            fsm.IsDestoryed = false;
-            for (int i = 0; i < states.Length; i++)
-            {
-                if (states[i] == null)
-                    throw new ArgumentNullException("FSM owner 是无效的！");
-                Type type = states[i].GetType();
-                if (fsm.HasState(type))
-                    throw new ArgumentException($"FSM状态 {states[i].GetType().FullName} 已存在");
-                else
-                {
-                    states[i].OnInitialization(fsm);
-                    fsm.fsmStateDict.Add(type, states[i]);
-                }
-            }
-            return fsm;
-        }
-        
-        // 创建 FSM 实例
         internal static FSM<T> Create(string name, T owner, Blackboard blackboard, IList<FSMState<T>> states)
         {
             if (states == null || states.Count < 1)
-                throw new ArgumentNullException("FSM owner 是无效的！");
-            // 从引用池获得同类
+                throw new ArgumentNullException(nameof(states));
+
             FSM<T> fsm = ReferencePool.Acquire<FSM<T>>();
             fsm.Name = name;
             fsm.Blackboard = blackboard;
             fsm.Owner = owner;
             fsm.IsDestoryed = false;
-            for (int i = 0; i < states.Count; i++)
+            try
             {
-                if (states[i] == null)
-                    throw new ArgumentNullException("FSM owner 是无效的！");
-                Type type = states[i].GetType();
-                if (fsm.HasState(type))
-                    throw new ArgumentException($"FSM状态 {states[i].GetType()} 已存在");
-                else
+                foreach (var state in states)
                 {
-                    states[i].OnInitialization(fsm);
-                    fsm.fsmStateDict.Add(type, states[i]);
+                    if (state == null) throw new ArgumentNullException(nameof(states));
+                    Type type = state.GetType();
+                    if (fsm.HasState(type)) throw new ArgumentException($"FSM状态 {type} 已存在");
+                    state.OnInitialization(fsm);
+                    fsm.fsmStateDict.Add(type, state);
                 }
+                return fsm;
             }
-            return fsm;
+            catch
+            {
+                // 清理已经初始化的状态，并归还尚未登记的状态机。
+                fsm.Shutdown();
+                throw;
+            }
         }
 
         // 处理状态改变

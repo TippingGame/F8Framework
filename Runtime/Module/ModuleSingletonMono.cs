@@ -29,7 +29,7 @@ namespace F8Framework.Core
         
         private void OnDestroy()
         {
-            _instance = null;
+            if (ReferenceEquals(_instance, this)) _instance = null;
         }
     }
 }

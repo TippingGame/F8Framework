@@ -1,5 +1,8 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace F8Framework.Core.Editor.Tests
 {
@@ -45,6 +48,43 @@ namespace F8Framework.Core.Editor.Tests
 
             Assert.IsTrue(loaded);
             Assert.AreEqual("fallback", data["value"]);
+        }
+
+        [Test]
+        public void FailedLoadDiscardsPartialDataBeforeFallback()
+        {
+            ConfigDataSourceRegistry.Register(new BrokenSource());
+            ConfigDataSourceRegistry.Register(new TestSource(LowSourceId, int.MaxValue - 1, "ok"));
+            var data = new Dictionary<string, object> { ["existing"] = 5 };
+            LogAssert.Expect(LogType.Error, new Regex("配置数据源加载失败：tests.broken"));
+            Assert.IsTrue(ConfigDataSourceRegistry.TryLoadAll(data));
+            Assert.IsFalse(data.ContainsKey("partial"));
+            Assert.AreEqual(5, data["existing"]);
+            Assert.AreEqual("ok", data["value"]);
+        }
+
+        [Test]
+        public void RegisterReplacesIdIgnoringCaseAndUnregisterIsIdempotent()
+        {
+            ConfigDataSourceRegistry.Register(new TestSource(HighSourceId, int.MaxValue, "old"));
+            ConfigDataSourceRegistry.Register(new TestSource(HighSourceId.ToUpperInvariant(), int.MaxValue, "new"));
+            Assert.IsTrue(ConfigDataSourceRegistry.TryLoadAll(out var data));
+            Assert.AreEqual("new", data["value"]);
+            Assert.IsTrue(ConfigDataSourceRegistry.Unregister(HighSourceId));
+            Assert.IsFalse(ConfigDataSourceRegistry.Unregister(HighSourceId));
+        }
+
+        private sealed class BrokenSource : IConfigDataSource
+        {
+            public string Id => BrokenSourceId;
+            public int Priority => int.MaxValue;
+            public bool IsAvailable => true;
+
+            public void LoadAll(IDictionary<string, object> destination)
+            {
+                destination["partial"] = true;
+                throw new System.InvalidOperationException("test failure");
+            }
         }
 
         private sealed class TestSource : IConfigDataSource

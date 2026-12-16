@@ -14,6 +14,9 @@ Method 1: Download files directly and import to Unity
 Method 2: Unity → Menu Bar → Window → Package Manager → "+" → Add Package from git URL → Enter: https://github.com/TippingGame/F8Framework.git
 
 ### Code Examples
+
+An FSM is identified by its owner type and name. Use distinct names for machines of the same owner type across all groups. Duplicate registrations throw `ArgumentException`. Grouped machines participate in lookup, updates and destruction. `RemoveFSMGroup` detaches its members. Use `DestoryFSM` to destroy a machine.
+
 ```C#
 public Transform Target;
 public Transform objectA;

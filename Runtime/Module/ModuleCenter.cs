@@ -83,109 +83,55 @@ namespace F8Framework.Core
 				_frame++;
 			}
 			
-			// 如果有新模块需要重新排序
-			if (_isDirty)
-			{
-				_isDirty = false;
-
-				_comsUpdate.Sort((left, right) =>
-				{
-					if (left.Priority < right.Priority)
-						return -1;
-					else if (left.Priority == right.Priority)
-						return 0;
-					else
-						return 1;
-				});
-			}
-
-			// 遍历所有模块
-			for (int i = 0; i < _comsUpdate.Count; i++)
-			{
-				if (_comsUpdate[i]?.Module == null || _comsUpdate[i].ShouldBeRemoved)
-				{
-					_comsUpdate.RemoveAt(i);
-					i--;
-					continue;
-				}
-				
-				// 执行模块更新
-				_comsUpdate[i].Module.OnUpdate();
-			}
+			Refresh(_comsUpdate, ref _isDirty, module => module.OnUpdate());
 		}
-		
-		/// <summary>
-		/// 更新框架
-		/// </summary>
+
 		public static void LateUpdate()
 		{
-			// 如果有新模块需要重新排序
-			if (_isDirtyLate)
-			{
-				_isDirtyLate = false;
-				
-				_comsLateUpdate.Sort((left, right) =>
-				{
-					if (left.Priority < right.Priority)
-						return -1;
-					else if (left.Priority == right.Priority)
-						return 0;
-					else
-						return 1;
-				});
-			}
-			
-			// 遍历所有模块
-			for (int i = 0; i < _comsLateUpdate.Count; i++)
-			{
-				if (_comsLateUpdate[i]?.Module == null || _comsLateUpdate[i].ShouldBeRemoved)
-				{
-					_comsLateUpdate.RemoveAt(i);
-					i--;
-					continue;
-				}
-				
-				// 执行模块更新
-				_comsLateUpdate[i].Module.OnLateUpdate();
-			}
+			Refresh(_comsLateUpdate, ref _isDirtyLate, module => module.OnLateUpdate());
 		}
-		
-		/// <summary>
-		/// 更新框架
-		/// </summary>
+
 		public static void FixedUpdate()
 		{
-			// 如果有新模块需要重新排序
-			if (_isDirtyFixed)
+			Refresh(_comsFixedUpdate, ref _isDirtyFixed, module => module.OnFixedUpdate());
+		}
+
+		private static int _refreshDepth;
+		private static bool _pendingRemoval;
+
+		private static void Refresh(List<ModuleWrapper> modules, ref bool dirty, Action<IModule> tick)
+		{
+			if (dirty)
 			{
-				_isDirtyFixed = false;
-				
-				_comsFixedUpdate.Sort((left, right) =>
-				{
-					if (left.Priority < right.Priority)
-						return -1;
-					else if (left.Priority == right.Priority)
-						return 0;
-					else
-						return 1;
-				});
+				dirty = false;
+				modules.Sort((left, right) => left.Priority.CompareTo(right.Priority));
 			}
-			
-			// 遍历所有模块
-			for (int i = 0; i < _comsFixedUpdate.Count; i++)
+
+			// 回调中可能销毁当前或其他模块。遍历时只标记，退出最外层后再移除。
+			_refreshDepth++;
+			try
 			{
-				if (_comsFixedUpdate[i]?.Module == null || _comsFixedUpdate[i].ShouldBeRemoved)
+				int count = modules.Count;
+				for (int i = 0; i < count; i++)
 				{
-					_comsFixedUpdate.RemoveAt(i);
-					i--;
-					continue;
+					var wrapper = modules[i];
+					if (!wrapper.ShouldBeRemoved) tick(wrapper.Module);
 				}
-				
-				// 执行模块更新
-				_comsFixedUpdate[i].Module.OnFixedUpdate();
+			}
+			finally
+			{
+				if (--_refreshDepth == 0 && _pendingRemoval) RemoveTerminatedModules();
 			}
 		}
-		
+
+		private static void RemoveTerminatedModules()
+		{
+			_comsUpdate.RemoveAll(wrapper => wrapper.ShouldBeRemoved);
+			_comsLateUpdate.RemoveAll(wrapper => wrapper.ShouldBeRemoved);
+			_comsFixedUpdate.RemoveAll(wrapper => wrapper.ShouldBeRemoved);
+			_pendingRemoval = false;
+		}
+
 		/// <summary>
 		/// 查询游戏模块是否存在
 		/// </summary>
@@ -315,9 +261,8 @@ namespace F8Framework.Core
 			}
 
 			target.ShouldBeRemoved = true;
-			_comsUpdate.RemoveAll(wrapper => ReferenceEquals(wrapper, target));
-			_comsLateUpdate.RemoveAll(wrapper => ReferenceEquals(wrapper, target));
-			_comsFixedUpdate.RemoveAll(wrapper => ReferenceEquals(wrapper, target));
+			if (_refreshDepth == 0) RemoveTerminatedModules();
+			else _pendingRemoval = true;
 
 			target.Module.OnTermination();
 			return true;

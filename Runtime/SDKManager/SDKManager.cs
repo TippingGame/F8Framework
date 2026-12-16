@@ -261,6 +261,9 @@ namespace F8Framework.Core
         /// <param name="msg">消息</param>
         public void OnLogoutSuccess(string msg)
         {
+            userId = string.Empty;
+            userName = string.Empty;
+            token = string.Empty;
             LogF8.LogSDK("OnLogoutSuccess：" + msg);
             
             MessageManager.Instance.DispatchEvent(MessageEvent.SDKOnLogoutSuccess);

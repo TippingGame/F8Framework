@@ -91,7 +91,7 @@ namespace F8Framework.Core
 
         public static ActivityModule GetActivityModule(Type type)
         {
-            if (type == null || !type.IsSubclassOf(typeof(ActivityModule)) || type.IsAbstract)
+            if (!IsActivityModuleType(type))
             {
                 return null;
             }
@@ -158,7 +158,7 @@ namespace F8Framework.Core
 
         public static bool ReleaseActivityModule(Type type)
         {
-            if (type == null || !type.IsSubclassOf(typeof(ActivityModule)) || type.IsAbstract)
+            if (!IsActivityModuleType(type))
             {
                 return false;
             }
@@ -177,10 +177,15 @@ namespace F8Framework.Core
             return GetActivityModule<T>();
         }
 
+        private static bool IsActivityModuleType(Type type)
+        {
+            return type != null && !type.IsAbstract && !type.ContainsGenericParameters &&
+                   type.IsSubclassOf(typeof(ActivityModule));
+        }
+
         private static void DiscoverActivityModules()
         {
             _activityModuleTypes.Clear();
-            Type baseType = typeof(ActivityModule);
 
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
@@ -202,7 +207,7 @@ namespace F8Framework.Core
                 for (int i = 0; i < types.Length; i++)
                 {
                     Type type = types[i];
-                    if (type == null || type.IsAbstract || !type.IsSubclassOf(baseType))
+                    if (!IsActivityModuleType(type))
                     {
                         continue;
                     }

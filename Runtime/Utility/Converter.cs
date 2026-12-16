@@ -9,9 +9,6 @@ namespace F8Framework.Core
     {
         public static class Converter
         {
-            [ThreadStatic] //每个静态类型字段对于每一个线程都是唯一的
-            static StringBuilder stringBuilderCache = new StringBuilder(1024);
-
             /// <summary>
             /// 解码base64；
             /// </summary>
@@ -34,35 +31,20 @@ namespace F8Framework.Core
 
             public static string ConvertToHexString(string srcData)
             {
-                string hexString = string.Empty;
-                var bytes = Encoding.UTF8.GetBytes(srcData);
-                if (bytes != null)
-                {
-                    foreach (byte b in bytes)
-                    {
-                        stringBuilderCache.AppendFormat("{0:x2}", b);
-                    }
-
-                    hexString = stringBuilderCache.ToString();
-                }
-
-                return hexString;
+                return ConvertToHexString(Encoding.UTF8.GetBytes(srcData));
             }
 
             public static string ConvertToHexString(byte[] bytes)
             {
-                string hexString = string.Empty;
-                if (bytes != null)
+                if (bytes == null || bytes.Length == 0) return string.Empty;
+                const string digits = "0123456789abcdef";
+                var chars = new char[bytes.Length * 2];
+                for (int i = 0; i < bytes.Length; i++)
                 {
-                    foreach (byte b in bytes)
-                    {
-                        stringBuilderCache.AppendFormat("{0:x2}", b);
-                    }
-
-                    hexString = stringBuilderCache.ToString();
+                    chars[2 * i] = digits[bytes[i] >> 4];
+                    chars[2 * i + 1] = digits[bytes[i] & 15];
                 }
-
-                return hexString;
+                return new string(chars);
             }
 
             /// <summary>

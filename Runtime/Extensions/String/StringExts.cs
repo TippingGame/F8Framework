@@ -74,12 +74,12 @@ namespace F8Framework.Core
         {
             if (start.Equals(end))
                 throw new ArgumentException("Start string can't equals a end string.");
-            int startIndex = @this.LastIndexOf(start) + 1;
-            int endIndex = @this.LastIndexOf(end) - 1 - @this.LastIndexOf(start);
-            if (!inculdeStartAndEnd)
-                return @this.Substring(startIndex + start.Length, endIndex - end.Length);
-            else
-                return @this.Substring(startIndex, endIndex + end.Length);
+            int left = @this.LastIndexOf(start, StringComparison.Ordinal);
+            int right = @this.LastIndexOf(end, StringComparison.Ordinal);
+            if (left < 0 || right < left + start.Length) return string.Empty;
+            return inculdeStartAndEnd
+                ? @this.Substring(left, right + end.Length - left)
+                : @this.Substring(left + start.Length, right - left - start.Length);
         }
         /// <summary>
 		/// 移除首个字符

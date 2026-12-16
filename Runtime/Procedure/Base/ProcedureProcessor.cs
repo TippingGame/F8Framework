@@ -59,7 +59,7 @@ namespace F8Framework.Core
             {
                 foreach (Type type in assembly.GetTypes())
                 {
-                    if (type.IsSubclassOf(baseType) && !type.IsAbstract)
+                    if (type.IsSubclassOf(baseType) && !type.IsAbstract && !type.ContainsGenericParameters)
                     {
                         // 使用 Activator.CreateInstance 创建实例
                         ProcedureNode staticModule = (ProcedureNode)Activator.CreateInstance(type);
@@ -109,6 +109,11 @@ namespace F8Framework.Core
             {
                 var state = typeNodeDict[nodeType];
                 typeNodeDict.Remove(nodeType);
+                if (ReferenceEquals(currentNode, state))
+                {
+                    currentNode = null;
+                    state.OnExit(this);
+                }
                 state?.OnDestroy(this);
                 onProcedureNodeRemove(nodeType);
                 return true;
@@ -165,7 +170,9 @@ namespace F8Framework.Core
         /// </summary>
         public void ClearAllNode()
         {
-            currentNode?.OnExit(this);
+            var active = currentNode;
+            currentNode = null;
+            active?.OnExit(this);
             foreach (var state in typeNodeDict.Values)
             {
                 state?.OnDestroy(this);

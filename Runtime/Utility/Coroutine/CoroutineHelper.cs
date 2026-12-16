@@ -52,24 +52,6 @@ namespace F8Framework.Core
             }
         }
 
-        class CoroutineActionTask : IReference
-        {
-            public Action Action;
-            public long TaskId;
-
-            public IEnumerator Task()
-            {
-                Action?.Invoke();
-                yield return null;
-            }
-
-            public void Clear()
-            {
-                TaskId = -1;
-                Action = null;
-            }
-        }
-
         class CoroutineTask : IReference
         {
             public IEnumerator Enumerator;
@@ -84,22 +66,17 @@ namespace F8Framework.Core
             }
         }
 
-        List<CoroutineTask> routineList = new List<CoroutineTask>();
+        readonly Queue<CoroutineTask> routines = new Queue<CoroutineTask>();
         static long taskIndex = 0;
         readonly Dictionary<long, DelayTask> delayTaskDict = new Dictionary<long, DelayTask>();
         readonly List<DelayTask> delayTaskList = new List<DelayTask>();
-        readonly List<DelayTask> removalDelayTaskList = new List<DelayTask>();
+        readonly List<long> taskIds = new List<long>();
 
         readonly Dictionary<long, ConditionTask> conditionTaskDict = new Dictionary<long, ConditionTask>();
         readonly List<ConditionTask> conditionTaskList = new List<ConditionTask>();
-        readonly List<ConditionTask> removalConditionTaskList = new List<ConditionTask>();
 
-        readonly Dictionary<long, CoroutineActionTask> coroutineActionTaskDict =
-            new Dictionary<long, CoroutineActionTask>();
-
-        readonly List<CoroutineActionTask> coroutineActionTaskList = new List<CoroutineActionTask>();
-        bool runningCoroutineTask;
-        Coroutine coroutineActionPtr;
+        readonly Dictionary<long, Action> coroutineActions = new Dictionary<long, Action>();
+        readonly Queue<long> coroutineActionIds = new Queue<long>();
 
         /// <summary>
         /// 加入延迟任务
@@ -207,16 +184,8 @@ namespace F8Framework.Core
         public long AddCoroutineActionTask(Action action)
         {
             var taskId = GenerateTaskId();
-            var coroutineTask = ReferencePool.Acquire<CoroutineActionTask>();
-            coroutineTask.Action = action;
-            coroutineTask.TaskId = taskId;
-            coroutineActionTaskDict.Add(taskId, coroutineTask);
-            if (!runningCoroutineTask)
-            {
-                StartCoroutine(RunCoroutineActionTask());
-                runningCoroutineTask = true;
-            }
-
+            coroutineActions.Add(taskId, action);
+            coroutineActionIds.Enqueue(taskId);
             return taskId;
         }
 
@@ -226,11 +195,7 @@ namespace F8Framework.Core
         /// <param name="taskId">任务Id</param>
         public void RemoveCoroutineActionTask(long taskId)
         {
-            if (coroutineActionTaskDict.Remove(taskId, out var coroutineTask))
-            {
-                coroutineActionTaskList.Remove(coroutineTask);
-                ReferencePool.Release(coroutineTask);
-            }
+            coroutineActions.Remove(taskId);
         }
 
         /// <summary>
@@ -238,21 +203,8 @@ namespace F8Framework.Core
         /// </summary>
         public void StopAllCoroutineActionTask()
         {
-            if (coroutineActionPtr != null)
-            {
-                StopCoroutine(coroutineActionPtr);
-                runningCoroutineTask = false;
-            }
-
-            var length = coroutineActionTaskList.Count;
-            for (int i = 0; i < length; i++)
-            {
-                var coroutineTask = coroutineActionTaskList[i];
-                ReferencePool.Release(coroutineTask);
-            }
-
-            coroutineActionTaskDict.Clear();
-            coroutineActionTaskList.Clear();
+            coroutineActionIds.Clear();
+            coroutineActions.Clear();
         }
 
         /// <summary>
@@ -314,7 +266,7 @@ namespace F8Framework.Core
             var task = ReferencePool.Acquire<CoroutineTask>();
             task.Enumerator = routine;
             task.Callback = callback;
-            routineList.Add(task);
+            routines.Enqueue(task);
         }
 
         void Update()
@@ -322,6 +274,15 @@ namespace F8Framework.Core
             RefreshRoutineTask();
             RefreshDelayTask();
             RefreshConditionTask();
+            RefreshCoroutineActionTask();
+        }
+
+        void OnDestroy()
+        {
+            StopAllDelayTask();
+            StopAllConditionTask();
+            StopAllCoroutineActionTask();
+            while (routines.Count > 0) ReferencePool.Release(routines.Dequeue());
         }
 
         IEnumerator EnumDelay(float delay, Action callBack)
@@ -367,120 +328,95 @@ namespace F8Framework.Core
 
         void RefreshRoutineTask()
         {
-            while (routineList.Count > 0)
+            // 回调新提交的协程延至下次 Update，避免同帧不断追加任务。
+            for (int remaining = routines.Count; remaining > 0 && routines.Count > 0; remaining--)
             {
-                var task = routineList[0];
-                routineList.RemoveAt(0);
-                var coroutine = StartCoroutine(task.Enumerator);
-                task.Callback?.Invoke(coroutine);
-                ReferencePool.Release(task);
+                var task = routines.Dequeue();
+                try
+                {
+                    var coroutine = StartCoroutine(task.Enumerator);
+                    task.Callback?.Invoke(coroutine);
+                }
+                finally
+                {
+                    ReferencePool.Release(task);
+                }
             }
         }
 
         void RefreshDelayTask()
         {
-            removalDelayTaskList.Clear();
-            var taskArray = delayTaskList;
-            var taskCount = taskArray.Count;
-            for (int i = 0; i < taskCount; i++)
+            // 回调可以取消、创建任务。快照只保存 ID，池中复用的对象不会被当作本轮任务。
+            taskIds.Clear();
+            foreach (var task in delayTaskList) taskIds.Add(task.TaskId);
+
+            foreach (long id in taskIds)
             {
-                var task = taskArray[i];
+                if (!delayTaskDict.TryGetValue(id, out var task)) continue;
                 task.CurrentTime += Time.deltaTime;
-                if (task.CurrentTime >= task.Delay)
-                {
-                    try
-                    {
-                        task.Action?.Invoke();
-                    }
-                    catch (Exception e)
-                    {
-                        LogF8.LogError(e);
-                    }
+                if (task.CurrentTime < task.Delay) continue;
 
-                    removalDelayTaskList.Add(task);
-                }
-            }
-
-            var removeCount = removalDelayTaskList.Count;
-            for (int i = 0; i < removeCount; i++)
-            {
-                var removeTask = removalDelayTaskList[i];
-                RemoveDelayTask(removeTask.TaskId);
+                var action = task.Action;
+                RemoveDelayTask(id);
+                InvokeTask(action);
             }
         }
 
         void RefreshConditionTask()
         {
-            removalConditionTaskList.Clear();
-            var taskArray = conditionTaskList;
-            var taskCount = taskArray.Count;
-            for (int i = 0; i < taskCount; i++)
+            taskIds.Clear();
+            foreach (var task in conditionTaskList) taskIds.Add(task.TaskId);
+
+            foreach (long id in taskIds)
             {
-                var task = taskArray[i];
+                if (!conditionTaskDict.TryGetValue(id, out var task)) continue;
                 task.CurrentTime += Time.deltaTime;
                 if (task.CurrentTime >= task.Timeout)
                 {
-                    removalConditionTaskList.Add(task);
+                    RemoveConditionTask(id);
                     continue;
                 }
 
-                bool triggered = false;
-                if (task.Condition == null)
-                    triggered = true;
-                else
+                try
                 {
-                    try
-                    {
-                        triggered = task.Condition.Invoke();
-                    }
-                    catch (Exception e)
-                    {
-                        LogF8.LogError(e);
-                        triggered = true;
-                    }
+                    if (task.Condition != null && !task.Condition()) continue;
+                }
+                catch (Exception e)
+                {
+                    LogF8.LogError(e);
                 }
 
-                if (triggered)
-                {
-                    try
-                    {
-                        task.Action?.Invoke();
-                    }
-                    catch (Exception e)
-                    {
-                        LogF8.LogError(e);
-                    }
-
-                    removalConditionTaskList.Add(task);
-                }
-            }
-
-            var removeCount = removalConditionTaskList.Count;
-            for (int i = 0; i < removeCount; i++)
-            {
-                var removeTask = removalConditionTaskList[i];
-                RemoveConditionTask(removeTask.TaskId);
+                // 条件函数本身也可以取消任务。
+                if (!conditionTaskDict.ContainsKey(id)) continue;
+                var action = task.Action;
+                RemoveConditionTask(id);
+                InvokeTask(action);
             }
         }
 
-        IEnumerator RunCoroutineActionTask()
+        void RefreshCoroutineActionTask()
         {
-            runningCoroutineTask = true;
-            while (coroutineActionTaskList.Count > 0)
+            while (coroutineActionIds.Count > 0)
             {
-                var coroutineTask = coroutineActionTaskList[0];
-                coroutineActionTaskList.RemoveAt(0);
-                yield return coroutineTask.Task();
-                ReferencePool.Release(coroutineTask);
+                long id = coroutineActionIds.Dequeue();
+                if (!coroutineActions.Remove(id, out var action)) continue;
+                InvokeTask(action);
+                break;
             }
-
-            runningCoroutineTask = false;
         }
 
-        /// <summary>
-        /// 生成任务Id
-        /// </summary>
-        /// <returns>任务Id</returns>
+        static void InvokeTask(Action action)
+        {
+            try
+            {
+                action?.Invoke();
+            }
+            catch (Exception e)
+            {
+                LogF8.LogError(e);
+            }
+        }
+
         long GenerateTaskId()
         {
             if (taskIndex == long.MaxValue)

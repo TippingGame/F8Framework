@@ -142,11 +142,6 @@ namespace F8Framework.Core
         bool canDownload;
 
         /// <summary>
-        /// 总共需要下载的文件大小
-        /// </summary>
-        long totalRequirementDownloadLength;
-
-        /// <summary>
         /// 已经下载的文件大小
         /// </summary>
         long completedDownloadLength;
@@ -262,7 +257,6 @@ namespace F8Framework.Core
             // 重置下载任务计数
             downloadTaskCount = 0;
             completedDownloadLength = 0;
-            totalRequirementDownloadLength = 0;
             currentDownloadTaskIndex = 0;
         }
 
@@ -414,17 +408,24 @@ namespace F8Framework.Core
             downloadEndTime = DateTime.Now;
             var eventArgs = DownloadTasksCompletedEventArgs.Create(successedInfos.ToArray(), failedInfos.ToArray(),
                 downloadEndTime - downloadStartTime, downloadTaskCount);
-            onAllDownloadTaskCompleted?.Invoke(eventArgs);
-            DownloadTasksCompletedEventArgs.Release(eventArgs);
-            //清理下载配置缓存；
+            // 先结束本批次，回调中新增或启动的下载属于下一批。
+            unityWebRequest = null;
             failedInfos.Clear();
             successedInfos.Clear();
             pendingTasks.Clear();
             downloadTaskCount = 0;
             pendingTaskDict.Clear();
             completedDownloadLength = 0;
-            totalRequirementDownloadLength = 0;
             currentDownloadTaskIndex = 0;
+
+            try
+            {
+                onAllDownloadTaskCompleted?.Invoke(eventArgs);
+            }
+            finally
+            {
+                DownloadTasksCompletedEventArgs.Release(eventArgs);
+            }
         }
 
         void OnCancelDownload()
@@ -447,7 +448,6 @@ namespace F8Framework.Core
             canDownload = false;
             Downloading = false;
             completedDownloadLength = 0;
-            totalRequirementDownloadLength = 0;
             currentDownloadTaskIndex = 0;
         }
     }

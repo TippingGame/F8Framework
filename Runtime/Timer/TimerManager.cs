@@ -13,6 +13,7 @@ namespace F8Framework.Core
         private long serverTime; // 服务器时间
         private long tempTime; // 临时时间
         private bool isFocus = true; // 是否处于焦点状态
+        private MessageManager focusMessages;
         private int frameTime = 1; // 帧时间，默认为1
         private int counter = 0;
 
@@ -41,8 +42,12 @@ namespace F8Framework.Core
 
         public void OnTermination()
         {
-            MessageManager.Instance?.RemoveEventListener(MessageEvent.ApplicationFocus, OnApplicationFocus, this);
-            MessageManager.Instance?.RemoveEventListener(MessageEvent.NotApplicationFocus, NotApplicationFocus, this);
+            if (focusMessages != null)
+            {
+                focusMessages.RemoveEventListener(MessageEvent.ApplicationFocus, OnApplicationFocus, this);
+                focusMessages.RemoveEventListener(MessageEvent.NotApplicationFocus, NotApplicationFocus, this);
+                focusMessages = null;
+            }
             times.Clear();
             timerPool.Clear();
             counter = 0;
@@ -58,7 +63,8 @@ namespace F8Framework.Core
                 return;
             }
 
-            for (int i = 0; i < times.Count; i++)
+            // 回调中新注册的计时器从下一次轮询起计时。
+            for (int i = 0, count = times.Count; i < count && i < times.Count; i++)
             {
                 Timer timer = times[i];
 
@@ -66,6 +72,7 @@ namespace F8Framework.Core
                 {
                     times.RemoveAt(i);
                     ReturnTimer(timer);
+                    count--;
                     i--;
                     continue;
                 }
@@ -85,7 +92,7 @@ namespace F8Framework.Core
 
                     int field = timer.Field; // 获取计时器剩余字段值
 
-                    for (int j = 0; j < triggerCount; j++)
+                    for (int j = 0; j < triggerCount && !timer.IsFinish && !timer.IsPaused; j++)
                     {
                         field = field > 0 ? field - 1 : field; // 每次减少计时器字段值
 
@@ -326,8 +333,9 @@ namespace F8Framework.Core
         
         public void AddListenerApplicationFocus()
         {
-            MessageManager.Instance?.AddEventListener(MessageEvent.ApplicationFocus, OnApplicationFocus, this);
-            MessageManager.Instance?.AddEventListener(MessageEvent.NotApplicationFocus, NotApplicationFocus, this);
+            focusMessages = MessageManager.Instance;
+            focusMessages?.AddEventListener(MessageEvent.ApplicationFocus, OnApplicationFocus, this);
+            focusMessages?.AddEventListener(MessageEvent.NotApplicationFocus, NotApplicationFocus, this);
         }
 
         // 当应用程序获得焦点时调用

@@ -59,6 +59,7 @@ namespace F8Framework.Core
         
         private void OnDestroy()
         {
+            if (!ReferenceEquals(m_instace, this)) return;
             OnQuitGame();
             m_instace = null;
         }

@@ -91,8 +91,7 @@ namespace F8Framework.Core
         /// <returns>引用。</returns>
         public static IReference Acquire(Type referenceType)
         {
-            InternalCheckReferenceType(referenceType);
-            return GetReferenceCollection(referenceType).Acquire();
+            return IsValidReferenceType(referenceType) ? GetReferenceCollection(referenceType).Acquire() : null;
         }
 
         /// <summary>
@@ -108,7 +107,7 @@ namespace F8Framework.Core
             }
 
             Type referenceType = reference.GetType();
-            InternalCheckReferenceType(referenceType);
+            if (!IsValidReferenceType(referenceType)) return;
             GetReferenceCollection(referenceType).Release(reference);
         }
 
@@ -119,6 +118,7 @@ namespace F8Framework.Core
         /// <param name="count">追加数量。</param>
         public static void Add<T>(int count) where T : class, IReference, new()
         {
+            if (count <= 0) return;
             GetReferenceCollection(typeof(T)).Add<T>(count);
         }
 
@@ -129,7 +129,8 @@ namespace F8Framework.Core
         /// <param name="count">追加数量。</param>
         public static void Add(Type referenceType, int count)
         {
-            InternalCheckReferenceType(referenceType);
+            if (count <= 0) return;
+            if (!IsValidReferenceType(referenceType)) return;
             GetReferenceCollection(referenceType).Add(count);
         }
 
@@ -140,6 +141,7 @@ namespace F8Framework.Core
         /// <param name="count">移除数量。</param>
         public static void Remove<T>(int count) where T : class, IReference
         {
+            if (count <= 0) return;
             GetReferenceCollection(typeof(T)).Remove(count);
         }
 
@@ -150,7 +152,8 @@ namespace F8Framework.Core
         /// <param name="count">移除数量。</param>
         public static void Remove(Type referenceType, int count)
         {
-            InternalCheckReferenceType(referenceType);
+            if (count <= 0) return;
+            if (!IsValidReferenceType(referenceType)) return;
             GetReferenceCollection(referenceType).Remove(count);
         }
 
@@ -169,44 +172,33 @@ namespace F8Framework.Core
         /// <param name="referenceType">引用类型。</param>
         public static void RemoveAll(Type referenceType)
         {
-            InternalCheckReferenceType(referenceType);
+            if (!IsValidReferenceType(referenceType)) return;
             GetReferenceCollection(referenceType).RemoveAll();
         }
 
-        private static void InternalCheckReferenceType(Type referenceType)
+        private static bool IsValidReferenceType(Type referenceType)
         {
-            if (!_mEnableStrictCheck)
-            {
-                return;
-            }
-
             if (referenceType == null)
             {
                 LogF8.LogError("Reference type is invalid.");
-                return;
+                return false;
             }
-
+            if (!_mEnableStrictCheck) return true;
             if (!referenceType.IsClass || referenceType.IsAbstract)
             {
                 LogF8.LogError("Reference type is not a non-abstract class type.");
-                return;
+                return false;
             }
-
             if (!typeof(IReference).IsAssignableFrom(referenceType))
             {
                 LogF8.LogError(string.Format("Reference type '{0}' is invalid.", referenceType.FullName));
-                return;
+                return false;
             }
+            return true;
         }
 
         private static ReferenceCollection GetReferenceCollection(Type referenceType)
         {
-            if (referenceType == null)
-            {
-                LogF8.LogError("ReferenceType is invalid.");
-                return null;
-            }
-
             ReferenceCollection referenceCollection = null;
             lock (SReferenceCollections)
             {

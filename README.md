@@ -30,6 +30,9 @@ Unity 2021、2022、2023、6000
 * [3. 代码混淆和加固（接入Obfuz）](https://github.com/TippingGame/F8Framework/blob/main/Tests/Obfuz/README.md) - [Obfuz](https://github.com/focus-creative-games/obfuz) 是一款开源、强大、易用及稳定可靠的充分满足商业化游戏项目需求的Unity代码混淆和加固解决方案。
 * [4. AI全自动（接入unity-mcp）](https://github.com/TippingGame/F8Framework/blob/main/Tests/AISkills/README.md) - [unity-mcp](https://github.com/CoplayDev/unity-mcp) 作为一个桥梁，允许 AI 助手（如 Claude、Cursor）通过本地 MCP（模型上下文协议）客户端直接与你的 Unity 编辑器进行交互。它为你的大语言模型提供在 Unity 中管理资源、控制场景、编辑脚本以及自动化任务的工具。
 ### ----------核心功能----------
+
+[自动化测试指南](Editor/Automation/README.md) · 在 Unity 的 **开发工具 → 自动化测试** 中运行全部测试、按模块验证或查看测试报告。
+
 * [1. 配置表（内置）](https://github.com/TippingGame/F8Framework/blob/main/Tests/ExcelTool/README.md) - 使用Excel作为配置表，兼顾**高性能、高适应性**。字段类型分为：**基础类型、容器类型**，可**自由组合**类型。点击F8生成的 Excel 二进制文件和C#类，点击F7实时读取 Excel 并替换数据，无需频繁导表，可多端运行时读写Excel。
 * [2. 资源加载（内置）](https://github.com/TippingGame/F8Framework/blob/main/Tests/AssetManager/README.md) - **编辑器下**：点击F8自动生成资产索引/AB名称，自动区分不同平台，清理多余AB和文件夹，Editor模式下减少开发周期，加密AssetBundle。**运行时**：同步/异步加载单个资产，展开文件夹或同一AB下所有资产，自动判断是 Resources / AssetBundle 资产，加载Remote远程资产，获取加载进度，同步打断异步加载。你可以这样加载AssetBundle：**单个资产单个AB、指定文件夹名称（文件夹第一层的AB）、设置多个资产为同一AB名（指定任意资产名）**
 * [3. 模块中心（内置）](https://github.com/TippingGame/F8Framework/blob/main/Tests/Module/README.md) - 模块中心可以获取所有模块的实例，延迟加载策略，自由控制生命周期。
@@ -128,6 +131,9 @@ Build targets: Win / Android / iOS / Mac / Linux / WebGL / WeChat Mini Games / T
 * [3. Code obfuscation and protection (Import Obfuz)](https://github.com/TippingGame/F8Framework/blob/main/Tests/Obfuz/README_EN.md) - [Obfuz](https://github.com/focus-creative-games/obfuz) is an open-source, powerful, user-friendly, and reliable Unity code obfuscation and protection solution that fully meets the needs of commercial game projects.
 * [4. AI Automation (Import unity-mcp)](https://github.com/TippingGame/F8Framework/blob/main/Tests/AISkills/README_EN.md) - [unity-mcp](https://github.com/CoplayDev/unity-mcp) acts as a bridge, allowing AI assistants (like Claude, Cursor) to interact directly with your Unity Editor via a local MCP (Model Context Protocol) Client. Give your LLM tools to manage assets, control scenes, edit scripts, and automate tasks within Unity.
 ### ----------Core Features----------
+
+[Automated tests](Editor/Automation/README.md) · In Unity, open **开发工具 → 自动化测试** to run the full suite, test one module or view the latest report.
+
 * [1. Config table (built-in)](https://github.com/TippingGame/F8Framework/blob/main/Tests/ExcelTool/README_EN.md) - Uses Excel for configuration tables, balancing **high performance and adaptability**. Field types include **basic types and container types**, with **free combination** support. Press F8 to generate Excel binary files and C# classes, or F7 to hot-reload Excel data without frequent exports. Supports runtime read/write across platforms.
 * [2. Asset Manager (built-in)](https://github.com/TippingGame/F8Framework/blob/main/Tests/AssetManager/README_EN.md) - **Editor Mode:** Press F8 to auto-generate asset indices/AB names, auto-detect platforms, and clean redundant ABs/folders, reducing iteration time, Encrypt AssetBundle. **Runtime:** Sync/async loading for single assets, folder contents, or shared AB assets. Supports Resources/AssetBundle detection, remote asset loading, progress tracking, and async interruption. AB strategies: **per-asset AB, folder-based AB, or custom AB grouping**.
 * [3. Module Center (built-in)](https://github.com/TippingGame/F8Framework/blob/main/Tests/Module/README_EN.md) - Centralized module access with lazy-loading and lifecycle control.

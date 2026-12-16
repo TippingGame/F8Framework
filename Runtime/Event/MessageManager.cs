@@ -64,11 +64,6 @@ namespace F8Framework.Core
             DispatchEvent(MessageEvent.ApplicationQuit);
         }
 
-        private void ClearCallStack()
-        {
-            callStack.Clear();
-        }
-
         private bool IsInCallStack(IEventDataBase eventData)
         {
             return callStack.Contains(eventData) || _asyncInvokingCallStack.Contains(eventData);
@@ -179,11 +174,6 @@ namespace F8Framework.Core
             return queue;
         }
 
-        private void FinishDispatch()
-        {
-            ClearCallStack();
-        }
-
         private void InvokeEventData(IEventDataBase eventDataBase)
         {
             if (eventDataBase is IInvokableEventData eventData)
@@ -267,7 +257,8 @@ namespace F8Framework.Core
                 Invoker = invoker
             });
 
-            if (_asyncDispatchCoroutine == null)
+            // StartCoroutine 会同步执行第一个回调，此时协程句柄尚未返回。
+            if (_asyncDispatchCoroutine == null && _asyncInvokingCallStack.Count == 0)
             {
                 _asyncDispatchCoroutine = StartCoroutine(ProcessAsyncDispatchQueue());
             }
@@ -284,19 +275,19 @@ namespace F8Framework.Core
                 while (_asyncDispatchTasks.Count > 0 && dispatchCount < MaxAsyncDispatchPerFrame)
                 {
                     var task = _asyncDispatchTasks.Peek();
-                    if (task.Targets.Count == 0)
-                    {
-                        _asyncDispatchTasks.Dequeue();
-                        continue;
-                    }
-
                     var eventData = task.Targets.Dequeue();
+                    if (task.Targets.Count == 0) _asyncDispatchTasks.Dequeue();
                     if (eventData.EventDataShouldBeInvoked())
                     {
                         _asyncInvokingCallStack.Add(eventData);
                         try
                         {
                             task.Invoker?.Invoke(eventData);
+                        }
+                        catch (Exception e)
+                        {
+                            // 异步回调的异常仍需上报，但不能让唯一的分发协程中断。
+                            Debug.LogException(e);
                         }
                         finally
                         {
@@ -309,11 +300,6 @@ namespace F8Framework.Core
                     }
 
                     dispatchCount++;
-
-                    if (task.Targets.Count == 0)
-                    {
-                        _asyncDispatchTasks.Dequeue();
-                    }
                 }
 
                 if (_asyncDispatchTasks.Count > 0)
@@ -327,18 +313,15 @@ namespace F8Framework.Core
 
         private void StopAsyncDispatch()
         {
+            _asyncDispatchTasks.Clear();
+            // 回调中清空时，让当前协程自行结束或继续处理回调新加入的任务。
+            if (_asyncInvokingCallStack.Count > 0) return;
+
             if (_asyncDispatchCoroutine != null)
             {
                 StopCoroutine(_asyncDispatchCoroutine);
                 _asyncDispatchCoroutine = null;
             }
-
-            while (_asyncDispatchTasks.Count > 0)
-            {
-                _asyncDispatchTasks.Dequeue();
-            }
-
-            _asyncInvokingCallStack.Clear();
         }
 
         public void AddEventListener<T>(T eventName, Action listener, object handle) where T : Enum, IConvertible
@@ -531,10 +514,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj);
+                try { InvokeEventData(obj); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T>(T eventName) where T : Enum, IConvertible
@@ -564,10 +546,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj, arg1);
+                try { InvokeEventData(obj, arg1); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T, T1>(T eventName, T1 arg1) where T : Enum, IConvertible
@@ -597,10 +578,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj, arg1, arg2);
+                try { InvokeEventData(obj, arg1, arg2); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T, T1, T2>(T eventName, T1 arg1, T2 arg2) where T : Enum, IConvertible
@@ -630,10 +610,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj, arg1, arg2, arg3);
+                try { InvokeEventData(obj, arg1, arg2, arg3); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T, T1, T2, T3>(T eventName, T1 arg1, T2 arg2, T3 arg3) where T : Enum, IConvertible
@@ -663,10 +642,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj, arg1, arg2, arg3, arg4);
+                try { InvokeEventData(obj, arg1, arg2, arg3, arg4); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T, T1, T2, T3, T4>(T eventName, T1 arg1, T2 arg2, T3 arg3, T4 arg4) where T : Enum, IConvertible
@@ -696,10 +674,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj, arg1, arg2, arg3, arg4, arg5);
+                try { InvokeEventData(obj, arg1, arg2, arg3, arg4, arg5); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T, T1, T2, T3, T4, T5>(T eventName, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5) where T : Enum, IConvertible
@@ -729,10 +706,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj, arg1, arg2, arg3, arg4, arg5, arg6);
+                try { InvokeEventData(obj, arg1, arg2, arg3, arg4, arg5, arg6); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T, T1, T2, T3, T4, T5, T6>(T eventName, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6) where T : Enum, IConvertible
@@ -762,10 +738,9 @@ namespace F8Framework.Core
             {
                 var obj = queue.Dequeue();
                 callStack.Add(obj);
-                InvokeEventData(obj, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+                try { InvokeEventData(obj, arg1, arg2, arg3, arg4, arg5, arg6, arg7); }
+                finally { callStack.Remove(obj); }
             }
-
-            FinishDispatch();
         }
 
         public Coroutine DispatchEventAsync<T, T1, T2, T3, T4, T5, T6, T7>(T eventName, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6, T7 arg7) where T : Enum, IConvertible

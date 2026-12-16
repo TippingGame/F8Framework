@@ -712,8 +712,6 @@ namespace F8Framework.Core.Editor
 
                 return false;
             }
-
-            return false;
         }
 
         private static bool RemoveMissingScriptFromObject(GameObject go)

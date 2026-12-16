@@ -135,23 +135,19 @@ namespace F8Framework.Core
             /// <returns>共同的路径</returns>
             public static string CommonPath(string[] paths)
             {
-                var firstPath = paths[0];
-                bool isSame = true;
-                int index = 0;
-                string commonPath = string.Empty;
-                while (isSame && index < firstPath.Length)
+                if (paths == null) throw new ArgumentNullException(nameof(paths));
+                if (paths.Length == 0) return string.Empty;
+
+                var first = paths[0];
+                int length = first.Length;
+                for (int i = 1; i < paths.Length && length > 0; i++)
                 {
-                    for (int i = 1; i < paths.Length && isSame; i++)
-                    {
-                        isSame = firstPath[index] == paths[i][index];
-                    }
-
-                    if (isSame)
-                        commonPath += firstPath[index];
-                    index++;
+                    int end = Math.Min(length, paths[i].Length);
+                    int index = 0;
+                    while (index < end && first[index] == paths[i][index]) index++;
+                    length = index;
                 }
-
-                return commonPath;
+                return first.Substring(0, length);
             }
 
             /// <summary>
@@ -571,13 +567,10 @@ namespace F8Framework.Core
             /// <param name="fileFullPath">文件的完整路径，包括后缀名等</param>
             public static void WriteFile(byte[] context, string fileFullPath)
             {
+                if (context == null) throw new ArgumentNullException(nameof(context));
                 var folderPath = Path.GetDirectoryName(fileFullPath);
-                if (!Directory.Exists(folderPath))
-                    Directory.CreateDirectory(folderPath);
-                using (BinaryWriter writer = new BinaryWriter(File.Open(fileFullPath, FileMode.OpenOrCreate)))
-                {
-                    writer.Write(context);
-                }
+                if (!string.IsNullOrEmpty(folderPath)) Directory.CreateDirectory(folderPath);
+                File.WriteAllBytes(fileFullPath, context);
             }
 
             /// <summary>
@@ -587,15 +580,17 @@ namespace F8Framework.Core
             /// </summary>
             /// <param name="context">需要写入的数据byte数组</param>
             /// <param name="fileFullPath">文件的完整路径，包括后缀名等</param>
-            /// <param name="startPosition">追加写入的起始位置</param>
+            /// <param name="startPosition">目标文件中的字节偏移，传入文件长度可在末尾追加</param>
             public static void WriteFile(byte[] context, string fileFullPath, int startPosition)
             {
+                if (context == null) throw new ArgumentNullException(nameof(context));
+                if (startPosition < 0) throw new ArgumentOutOfRangeException(nameof(startPosition));
                 var folderPath = Path.GetDirectoryName(fileFullPath);
-                if (!Directory.Exists(folderPath))
-                    Directory.CreateDirectory(folderPath);
-                using (BinaryWriter writer = new BinaryWriter(File.Open(fileFullPath, FileMode.OpenOrCreate)))
+                if (!string.IsNullOrEmpty(folderPath)) Directory.CreateDirectory(folderPath);
+                using (var stream = File.Open(fileFullPath, FileMode.OpenOrCreate, FileAccess.Write))
                 {
-                    writer.Write(context, startPosition, context.Length);
+                    stream.Position = startPosition;
+                    stream.Write(context, 0, context.Length);
                 }
             }
 

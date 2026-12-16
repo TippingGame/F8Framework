@@ -44,8 +44,8 @@ namespace F8Framework.Core
         
         public static string GetString(string key, string defaultValue = default)
         {
-            var entry = LoadConfig().GetOrCreateEntry(key);
-            return entry.valueType == F8EditorConfig.ConfigEntry.ValueType.String ? 
+            var entry = LoadConfig().entries.Find(e => e.key == key);
+            return entry != null && entry.valueType == F8EditorConfig.ConfigEntry.ValueType.String ?
                 entry.stringValue : defaultValue;
         }
 
@@ -64,8 +64,8 @@ namespace F8Framework.Core
 
         public static bool GetBool(string key, bool defaultValue = default)
         {
-            var entry = LoadConfig().GetOrCreateEntry(key);
-            return entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Bool ? 
+            var entry = LoadConfig().entries.Find(e => e.key == key);
+            return entry != null && entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Bool ?
                 entry.boolValue : defaultValue;
         }
 
@@ -84,8 +84,8 @@ namespace F8Framework.Core
 
         public static int GetInt(string key, int defaultValue = default)
         {
-            var entry = LoadConfig().GetOrCreateEntry(key);
-            return entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Int ? 
+            var entry = LoadConfig().entries.Find(e => e.key == key);
+            return entry != null && entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Int ?
                 entry.intValue : defaultValue;
         }
 
@@ -104,8 +104,8 @@ namespace F8Framework.Core
 
         public static float GetFloat(string key, float defaultValue = default)
         {
-            var entry = LoadConfig().GetOrCreateEntry(key);
-            return entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Float ? 
+            var entry = LoadConfig().entries.Find(e => e.key == key);
+            return entry != null && entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Float ?
                 entry.floatValue : defaultValue;
         }
 

@@ -88,6 +88,8 @@ namespace F8Framework.Core
             
             _volumeAudioEffect = PlayerPrefs.GetFloat(_volumeAudioEffectKey, 1f);
             _switchAudioEffect = PlayerPrefs.GetInt(_switchAudioEffectKey, 1) == 1;
+            AudioMusic.MusicSource.volume = _volumeMusic;
+            AudioMusicVoice.MusicSource.volume = _volumeVoice;
             ResetAudioEffect();
         }
 

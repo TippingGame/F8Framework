@@ -16,6 +16,9 @@ Unity F8 FSM有限状态机组件。
 ### 视频教程：[【Unity框架】（12）有限状态机](https://www.bilibili.com/video/BV1ds6fYwEGf)
 
 ### 代码使用方法
+
+状态机由拥有者类型和名称唯一标识。同一类型的多个状态机需使用不同名称，即使它们分属不同群组。重复创建会抛出 `ArgumentException`。分组状态机同样参与查询、轮询和销毁。`RemoveFSMGroup` 仅解除分组，销毁实例请调用 `DestoryFSM`。
+
 ```C#
 public Transform Target;
 public Transform objectA;

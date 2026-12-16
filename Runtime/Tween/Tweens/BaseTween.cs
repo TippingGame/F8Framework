@@ -141,6 +141,8 @@ namespace F8Framework.Core
         
         public BaseTween Complete()
         {
+            if (IsComplete || IsRecycle) return this;
+            currentTime = duration;
             UpdateValue(true);
             onComplete();
             return this;
