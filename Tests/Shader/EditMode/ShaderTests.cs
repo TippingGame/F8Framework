@@ -20,6 +20,7 @@ namespace F8Framework.Tests
             var material = new Material(shader);
             try
             {
+                Assert.IsFalse(ShaderUtil.ShaderHasError(shader), shaderName + " has shader compiler errors.");
                 Assert.IsTrue(material.HasProperty("_MainTex"));
                 Assert.IsTrue(material.HasProperty(effect));
                 material.SetFloat(effect, 0.5f);

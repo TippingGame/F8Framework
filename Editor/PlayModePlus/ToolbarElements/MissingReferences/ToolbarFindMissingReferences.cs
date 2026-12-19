@@ -191,7 +191,16 @@ namespace F8Framework.Core.Editor
                         continue;
                     }
 
-                    if (property.objectReferenceValue != null || property.objectReferenceInstanceIDValue == 0)
+                    if (property.objectReferenceValue != null ||
+#if UNITY_6000_3_OR_NEWER
+#if UNITY_6000_7_OR_NEWER
+                        EntityId.ToULong(property.objectReferenceEntityIdValue) == 0)
+#else
+                        property.objectReferenceEntityIdValue.GetRawData() == 0)
+#endif
+#else
+                        property.objectReferenceInstanceIDValue == 0)
+#endif
                     {
                         continue;
                     }

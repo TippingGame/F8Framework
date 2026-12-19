@@ -1,8 +1,14 @@
 using UnityEngine;
+#if UNITY_6000_7_OR_NEWER
+using Unity.Scripting.LifecycleManagement;
+#endif
 
 namespace F8Framework.Core
 {
-    public class SingletonMono<T> : MonoBehaviour where T : Component
+#if UNITY_6000_7_OR_NEWER
+    [AutoStaticsCleanup]
+#endif
+    public partial class SingletonMono<T> : MonoBehaviour where T : Component
     {
         private static T m_instace;
         private static readonly object lockObj = new object();
@@ -15,7 +21,11 @@ namespace F8Framework.Core
                 {
                     lock (lockObj)
                     {
+#if UNITY_2022_2_OR_NEWER
+                        m_instace = FindAnyObjectByType<T>();
+#else
                         m_instace = FindObjectOfType<T>();
+#endif
                         if (m_instace == null)
                         {
                             GameObject obj = new GameObject(typeof(T).Name, typeof(T));

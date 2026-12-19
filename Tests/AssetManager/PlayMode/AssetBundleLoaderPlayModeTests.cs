@@ -9,6 +9,11 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 using AssetService = F8Framework.Core.AssetManager;
+#if UNITY_6000_0_OR_NEWER
+using F8TestPhysicsMaterial = UnityEngine.PhysicsMaterial;
+#else
+using F8TestPhysicsMaterial = UnityEngine.PhysicMaterial;
+#endif
 
 namespace F8Framework.AssetManager.PlayModeTests
 {
@@ -105,12 +110,12 @@ namespace F8Framework.AssetManager.PlayModeTests
         public IEnumerator SharedDependencySurvivesReleaseOfOneParent()
         {
             var main = StartLoad();
-            var shared = (AssetBundleLoader)assets.LoadAsync<PhysicMaterial>(Shared);
+            var shared = (AssetBundleLoader)assets.LoadAsync<F8TestPhysicsMaterial>(Shared);
             Assert.AreEqual(2, shared.TotalParentRefCount);
             bundles.Unload(MainPath, true);
             yield return WaitUntilDone(() => main.IsUnloadFinished && shared.LoaderSuccess);
             Assert.AreEqual(1, shared.TotalParentRefCount);
-            Assert.IsTrue(shared.GetAssetObject<PhysicMaterial>() != null);
+            Assert.IsTrue(shared.GetAssetObject<F8TestPhysicsMaterial>() != null);
             assets.UnloadAsync(Shared, true);
             yield return WaitUntilDone(() => bundles.GetAssetBundleLoaders().Count == 0);
         }

@@ -471,17 +471,33 @@ namespace F8Framework.Core.Editor
 
         private static string BuildMissingScriptSelectionKey(GameObject go)
         {
+#if UNITY_6000_3_OR_NEWER
+#if UNITY_6000_7_OR_NEWER
+            return $"{EntityId.ToULong(go.GetEntityId())}|missing_script";
+#else
+            return $"{go.GetEntityId().GetRawData()}|missing_script";
+#endif
+#else
             return $"{go.GetInstanceID()}|missing_script";
+#endif
         }
 
         private static string BuildNullReferenceSelectionKey(GameObject go, MissingReferenceInfo info)
         {
+#if UNITY_6000_3_OR_NEWER
+#if UNITY_6000_7_OR_NEWER
+            return $"{EntityId.ToULong(go.GetEntityId())}|null_ref|{info.ComponentIndex}|{info.ComponentName}|{info.PropertyPath}";
+#else
+            return $"{go.GetEntityId().GetRawData()}|null_ref|{info.ComponentIndex}|{info.ComponentName}|{info.PropertyPath}";
+#endif
+#else
             return $"{go.GetInstanceID()}|null_ref|{info.ComponentIndex}|{info.ComponentName}|{info.PropertyPath}";
+#endif
         }
 
-        private static bool TryParseNullReferenceSelectionKey(string itemKey, out int instanceId, out MissingReferenceInfo info)
+        private static bool TryParseNullReferenceSelectionKey(string itemKey, out string objectId, out MissingReferenceInfo info)
         {
-            instanceId = 0;
+            objectId = string.Empty;
             info = default;
 
             string[] parts = itemKey.Split('|');
@@ -491,11 +507,12 @@ namespace F8Framework.Core.Editor
                 return false;
             }
 
-            if (!int.TryParse(parts[0], out instanceId) || !int.TryParse(parts[2], out int componentIndex))
+            if (!IsValidObjectId(parts[0]) || !int.TryParse(parts[2], out int componentIndex))
             {
                 return false;
             }
 
+            objectId = parts[0];
             info = new MissingReferenceInfo
             {
                 ComponentIndex = componentIndex,
@@ -505,6 +522,34 @@ namespace F8Framework.Core.Editor
             };
 
             return true;
+        }
+
+        private static bool IsValidObjectId(string objectId)
+        {
+#if UNITY_6000_3_OR_NEWER
+            return ulong.TryParse(objectId, out _);
+#else
+            return int.TryParse(objectId, out _);
+#endif
+        }
+
+        private static GameObject GetGameObjectById(string objectId)
+        {
+#if UNITY_6000_3_OR_NEWER
+            if (!ulong.TryParse(objectId, out ulong entityIdData))
+            {
+                return null;
+            }
+
+            return EditorUtility.EntityIdToObject(EntityId.FromULong(entityIdData)) as GameObject;
+#else
+            if (!int.TryParse(objectId, out int instanceId))
+            {
+                return null;
+            }
+
+            return EditorUtility.InstanceIDToObject(instanceId) as GameObject;
+#endif
         }
 
         private Dictionary<GameObject, List<MissingReferenceInfo>> GetCurrentResults()
@@ -525,13 +570,9 @@ namespace F8Framework.Core.Editor
 
             foreach (string itemKey in _selectedItems)
             {
-                if (TryParseNullReferenceSelectionKey(itemKey, out int instanceId, out MissingReferenceInfo info))
+                if (TryParseNullReferenceSelectionKey(itemKey, out string objectId, out MissingReferenceInfo info))
                 {
-#if UNITY_6000_3_OR_NEWER
-                    var go = EditorUtility.EntityIdToObject(instanceId) as GameObject;
-#else
-                    var go = EditorUtility.InstanceIDToObject(instanceId) as GameObject;
-#endif
+                    var go = GetGameObjectById(objectId);
 
                     if (go && RemoveComponentFromObject(go, info))
                     {
@@ -567,15 +608,11 @@ namespace F8Framework.Core.Editor
                 if (itemKey.EndsWith("|missing_script", StringComparison.Ordinal))
                 {
                     string[] parts = itemKey.Split('|');
-                    if (parts.Length == 0 || !int.TryParse(parts[0], out int instanceId))
+                    if (parts.Length != 2 || !string.Equals(parts[1], "missing_script", StringComparison.Ordinal) || !IsValidObjectId(parts[0]))
                     {
                         continue;
                     }
-#if UNITY_6000_3_OR_NEWER
-                    var go = EditorUtility.EntityIdToObject(instanceId) as GameObject;
-#else
-                    var go = EditorUtility.InstanceIDToObject(instanceId) as GameObject;
-#endif
+                    var go = GetGameObjectById(parts[0]);
 
                     if (go && RemoveMissingScriptFromObject(go))
                     {
@@ -758,7 +795,16 @@ namespace F8Framework.Core.Editor
                     continue;
                 }
 
-                if (property.objectReferenceValue != null || property.objectReferenceInstanceIDValue == 0)
+                if (property.objectReferenceValue != null ||
+#if UNITY_6000_3_OR_NEWER
+#if UNITY_6000_7_OR_NEWER
+                    EntityId.ToULong(property.objectReferenceEntityIdValue) == 0)
+#else
+                    property.objectReferenceEntityIdValue.GetRawData() == 0)
+#endif
+#else
+                    property.objectReferenceInstanceIDValue == 0)
+#endif
                 {
                     continue;
                 }

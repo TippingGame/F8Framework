@@ -17,7 +17,11 @@ namespace F8Framework.Core.Editor
 			if (Enabled) return;
 
 			var symbols = $"{CurrentSymbols};{Define}";
+#if UNITY_2021_2_OR_NEWER
+			PlayerSettings.SetScriptingDefineSymbols(UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(Target), symbols);
+#else
 			PlayerSettings.SetScriptingDefineSymbolsForGroup(Target, symbols);
+#endif
 		}
 
 		internal static void Disable()
@@ -25,11 +29,19 @@ namespace F8Framework.Core.Editor
 			if (!Enabled) return;
 
 			var symbols = CurrentSymbols.Replace(Define, "");
+#if UNITY_2021_2_OR_NEWER
+			PlayerSettings.SetScriptingDefineSymbols(UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(Target), symbols);
+#else
 			PlayerSettings.SetScriptingDefineSymbolsForGroup(Target, symbols);
+#endif
 		}
 
 		static bool Enabled => CurrentSymbols.Contains(Define);
+#if UNITY_2021_2_OR_NEWER
+		static string CurrentSymbols => PlayerSettings.GetScriptingDefineSymbols(UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(Target));
+#else
 		static string CurrentSymbols => PlayerSettings.GetScriptingDefineSymbolsForGroup(Target);
+#endif
 		static BuildTargetGroup Target => EditorUserBuildSettings.selectedBuildTargetGroup;
 	}
 }

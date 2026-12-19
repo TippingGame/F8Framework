@@ -49,5 +49,25 @@ namespace F8Framework.Tests
             Assert.AreNotSame(first, SingletonProbe.Instance);
             Assert.AreEqual(1, SingletonProbe.Instance.Starts);
         }
+
+        [UnityTest]
+        public IEnumerator InactiveExistingComponentIsNotMistakenForAnAwakeSingleton()
+        {
+            var inactiveObject = new GameObject("inactive singleton");
+            inactiveObject.SetActive(false);
+            var inactiveProbe = inactiveObject.AddComponent<SingletonProbe>();
+
+            var activeInstance = SingletonProbe.Instance;
+            Assert.IsNotNull(activeInstance);
+            Assert.AreNotSame(inactiveProbe, activeInstance);
+            Assert.AreEqual(1, activeInstance.Starts);
+
+            inactiveObject.SetActive(true);
+            yield return null;
+
+            Assert.IsTrue(inactiveProbe == null, "The inactive duplicate should destroy itself when its Awake runs.");
+            Assert.AreSame(activeInstance, SingletonProbe.Instance);
+            Assert.AreEqual(0, activeInstance.Stops);
+        }
     }
 }

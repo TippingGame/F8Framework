@@ -90,7 +90,11 @@ SubShader {
 
 
 		#include "UnityCG.cginc"
+		#if UNITY_VERSION >= 600000
+		#include "Packages/com.unity.ugui/Editor Resources/Shaders/TMP_Properties.cginc"
+		#else
 		#include "Assets/TextMesh Pro/Shaders/TMPro_Properties.cginc"
+		#endif
 		#include "UnityUI.cginc"
 
 		struct vertex_t {

@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.2.326] - 2026-12-19
+
+1. 适配 Unity 6000.7.0f1，保留 Unity 2021.3 等旧版本的条件编译分支，并更新 uGUI、EntityId、SceneHandle、物理材质和 TMP Shader 兼容处理
+2. 优化对象查找，并将本地化集成开关切换到新版 NamedBuildTarget API
+3. 修复 WrapLayoutGroup 首项正好填满或大于容器时尺寸计算与实际摆放不一致的问题，并覆盖零主轴尺寸子项
+4. Unity 6 场景排序直接使用 SceneHandle 作为字典键，并补充层级、空项排序测试
+5. 增加 EntityId 与 SceneHandle 往返、Shader 编译错误和单例惰性查找边界测试
+6. Unity 6000.7 单例基类启用静态状态自动清理，并明确 UI 视图参数只在运行时使用
+
 ## [3.2.325] - 2026-12-16
 
 1. 自动化测试扩展到 31 个模块入口，覆盖全部内置模块及编辑器工具，支持单模块、EditMode、PlayMode 和全量回归

@@ -5,6 +5,7 @@ namespace F8Framework.Core
 {
     public class DelegateComponent : MonoBehaviour
     {
+        [NonSerialized]
         public ViewParams ViewParams;
         private bool _isRemoving;
         private int _removeVersion;

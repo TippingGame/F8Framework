@@ -86,6 +86,7 @@ public class WrapLayoutGroup : LayoutGroup
 
         float lineMainSize = 0;
         float lineCrossSize = 0f;
+        bool lineHasChildren = false;
         for (int i = 0; i < rectChildren.Count; i++)
         {
             RectTransform child = rectChildren[i];
@@ -93,20 +94,23 @@ public class WrapLayoutGroup : LayoutGroup
             float childSize = child.sizeDelta[axis];
             float childCrossSize = child.sizeDelta[crossAxis];
 
-            if (lineMainSize + childSize >= mainMaxSize)
+            // Track children separately from accumulated size so zero-size children still form a line.
+            if (lineHasChildren && lineMainSize + childSize >= mainMaxSize)
             {
                 mainSizeList.Add(lineMainSize - this.spacing[axis]);
                 crossSizeList.Add(lineCrossSize);
 
                 lineMainSize = 0;
                 lineCrossSize = 0f;
+                lineHasChildren = false;
             }
 
             lineMainSize += childSize + this.spacing[axis];
             lineCrossSize = Mathf.Max(lineCrossSize, childCrossSize);
+            lineHasChildren = true;
         }
 
-        if (lineMainSize > 0)
+        if (lineHasChildren)
         { 
             mainSizeList.Add(lineMainSize - this.spacing[axis]);
             crossSizeList.Add(lineCrossSize);
@@ -144,6 +148,7 @@ public class WrapLayoutGroup : LayoutGroup
             float crossOffset = 0;
 
             int lineIndex = 0;
+            bool lineHasChildren = false;
 
             for (int i = 0; i < rectChildren.Count; i++)
             {
@@ -152,13 +157,14 @@ public class WrapLayoutGroup : LayoutGroup
                 float childMainSize = child.sizeDelta[mainAxis];
                 float childCrossSize = child.sizeDelta[crossAxis];
 
-                if (mainOffset + childMainSize >= mainMaxSize)
+                if (lineHasChildren && mainOffset + childMainSize >= mainMaxSize)
                 {
                     mainOffset = 0;
 
                     crossOffset += crossSizeList[lineIndex] + this.spacing[crossAxis];
 
                     lineIndex++;
+                    lineHasChildren = false;
                 }
 
                 if (alongOtherAxis == true)
@@ -187,6 +193,7 @@ public class WrapLayoutGroup : LayoutGroup
                 }
 
                 mainOffset += childMainSize + this.spacing[mainAxis];
+                lineHasChildren = true;
             }
         }
     }
@@ -227,8 +234,14 @@ public class WrapLayoutGroup : LayoutGroup
         }
         sumCross += (crossAxis == 0 ? padding.horizontal : padding.vertical);
 
+#if UNITY_6000_0_OR_NEWER
+        // Unity 6's uGUI layout API includes an explicit maximum size.
+        base.SetLayoutInputForAxis(maxMain, maxMain, maxMain, 0, mainAxis);
+        base.SetLayoutInputForAxis(sumCross, sumCross, sumCross, 0, crossAxis);
+#else
         base.SetLayoutInputForAxis(maxMain, maxMain, 0, mainAxis);
         base.SetLayoutInputForAxis(sumCross, sumCross, 0, crossAxis);
+#endif
     }
 
     /// <summary>

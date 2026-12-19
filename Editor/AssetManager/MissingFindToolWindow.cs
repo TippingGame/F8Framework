@@ -118,7 +118,15 @@ namespace F8Framework.Core.Editor
                                     {
                                         //引用对象是null 并且 引用ID不是0 说明丢失了引用
                                         if (iter.objectReferenceValue == null &&
+#if UNITY_6000_3_OR_NEWER
+#if UNITY_6000_7_OR_NEWER
+                                            EntityId.ToULong(iter.objectReferenceEntityIdValue) != 0)
+#else
+                                            iter.objectReferenceEntityIdValue.GetRawData() != 0)
+#endif
+#else
                                             iter.objectReferenceInstanceIDValue != 0)
+#endif
                                         {
                                             gamoObjList.TryAdd(transArr[j].gameObject, "属性空");
                                         }

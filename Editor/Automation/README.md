@@ -2,7 +2,7 @@
 
 退出运行模式后，选择 **开发工具 → 自动化测试 → 执行全部测试**。运行结束后打开 **查看测试报告**。修改单个模块时，可先在 **各模块测试** 下选择对应模块，再运行全部测试，检查跨模块影响。
 
-本项目已在 Unity 2021.3.15f1 和 Unity Test Framework 1.1.31 下验证。菜单和新增的测试程序集依赖 Test Framework 1.1 或更高版本。通过 Git URL 安装 F8Framework 时，将 `com.tippinggame.f8framework` 加入项目 `Packages/manifest.json` 的 `testables` 数组，保留其他包的配置。
+本项目已在 Unity 2021.3.15f1 和 Unity 6000.7.0f1 下验证，源工程使用 Unity Test Framework 1.1.31。菜单和新增的测试程序集依赖 Test Framework 1.1 或更高版本。通过 Git URL 安装 F8Framework 时，将 `com.tippinggame.f8framework` 加入项目 `Packages/manifest.json` 的 `testables` 数组，保留其他包的配置。
 
 | 菜单 | 用法 |
 | --- | --- |
@@ -36,9 +36,9 @@
 | [公共数据](../../Tests/Common/EditMode) | 黑板消息、游戏与编辑器配置、资源清单明文和密文读写 |
 | [扩展方法](../../Tests/Extensions/EditMode) | 字符串区间提取、集合索引、移除和搜索 |
 | [工具类](../../Tests/Utility/EditMode) | 排序、日历边界、文本与编码、文件读写、压缩、二进制和 JSON 序列化 |
-| [编辑器工具](../../Editor/Tests) | 打包参数、资产依赖、图片尺寸、场景名称、偏好验证与本地化设置 |
+| [编辑器工具](../../Editor/Tests) | 打包参数、资产依赖、图片尺寸、场景名称与层级排序、偏好验证、本地化设置、WrapLayoutGroup 满行与零尺寸边界、运行时字段序列化意图，以及 Unity 6 EntityId / SceneHandle 身份往返和 6.7 静态清理声明 |
 | [自动化测试框架](../../Editor/Automation/Tests) | 测试程序集与菜单对应关系、成功判定、JSON 报告往返 |
-| [着色器](../../Tests/Shader/EditMode) | 五个内置 Shader 的导入名称、主纹理和效果参数 |
+| [着色器](../../Tests/Shader/EditMode) | 五个内置 Shader 的导入名称、编译错误、主纹理和效果参数 |
 
 ### PlayMode
 

@@ -122,7 +122,11 @@ namespace F8Framework.Core
             Canvas canvas = null;
 
             //just return the first encounter canvas
+#if UNITY_2022_2_OR_NEWER
+            canvas = UnityEngine.Object.FindAnyObjectByType<Canvas>();
+#else
             canvas = GameObject.FindObjectOfType<Canvas>();
+#endif
 
             if (canvas != null)
             {

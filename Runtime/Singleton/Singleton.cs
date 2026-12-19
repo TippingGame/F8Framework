@@ -1,6 +1,10 @@
 ﻿namespace F8Framework.Core
 {
-    public class Singleton<T> where T : new()
+#if UNITY_6000_7_OR_NEWER
+    using Unity.Scripting.LifecycleManagement;
+    [AutoStaticsCleanup]
+#endif
+    public partial class Singleton<T> where T : new()
     {
         private static T m_instance;
         private static readonly object locker = new object();

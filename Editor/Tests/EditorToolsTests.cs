@@ -2,9 +2,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using F8Framework.Core.Editor;
+using F8Framework.Core;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace F8Framework.Tests
 {
@@ -98,6 +100,117 @@ namespace F8Framework.Tests
             draft.maxSuggestion = 40;
             Assert.AreEqual("English", settings.DefaultLanguage);
             Assert.AreEqual(20, settings.maxSuggestion);
+        }
+
+        [TestCase(false, 100f)]
+        [TestCase(false, 120f)]
+        [TestCase(true, 100f)]
+        [TestCase(true, 120f)]
+        public void WrapLayoutDoesNotCountAnEmptyFirstLineWhenChildFillsOrExceedsContainer(
+            bool isVertical, float childMainSize)
+        {
+            var root = new GameObject("WrapLayoutGroup test", typeof(RectTransform), typeof(WrapLayoutGroup));
+            try
+            {
+                var rect = root.GetComponent<RectTransform>();
+                rect.sizeDelta = new Vector2(100f, 100f);
+                var layout = root.GetComponent<WrapLayoutGroup>();
+                layout.isVertical = isVertical;
+                layout.spacing = new Vector2(3f, 5f);
+
+                var child = new GameObject("child", typeof(RectTransform));
+                child.transform.SetParent(root.transform, false);
+                child.GetComponent<RectTransform>().sizeDelta = isVertical
+                    ? new Vector2(10f, childMainSize)
+                    : new Vector2(childMainSize, 10f);
+
+                layout.CalculateLayoutInputHorizontal();
+                if (isVertical)
+                {
+                    layout.SetLayoutVertical();
+                }
+                else
+                {
+                    layout.SetLayoutHorizontal();
+                }
+
+                float preferredCrossSize = isVertical
+                    ? LayoutUtility.GetPreferredWidth(rect)
+                    : LayoutUtility.GetPreferredHeight(rect);
+                Assert.AreEqual(10f, preferredCrossSize,
+                    "A phantom empty line must not add cross-axis spacing.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void ZeroMainAxisSizeChildStillContributesCrossAxisLayoutSize()
+        {
+            var root = new GameObject("Zero-size WrapLayoutGroup test", typeof(RectTransform), typeof(WrapLayoutGroup));
+            try
+            {
+                var rect = root.GetComponent<RectTransform>();
+                rect.sizeDelta = new Vector2(100f, 100f);
+                var layout = root.GetComponent<WrapLayoutGroup>();
+                layout.spacing = Vector2.zero;
+
+                var child = new GameObject("zero-width child", typeof(RectTransform));
+                child.transform.SetParent(root.transform, false);
+                child.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 12f);
+
+                layout.CalculateLayoutInputHorizontal();
+                layout.SetLayoutHorizontal();
+
+                Assert.AreEqual(12f, LayoutUtility.GetPreferredHeight(rect));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void DelegateViewParamsAreMarkedAsRuntimeOnly()
+        {
+            var field = typeof(DelegateComponent).GetField(nameof(DelegateComponent.ViewParams));
+            Assert.IsNotNull(field);
+            Assert.IsTrue(System.Attribute.IsDefined(field, typeof(System.NonSerializedAttribute)));
+        }
+
+        [Test]
+        public void HierarchySortUsesSiblingOrderAndKeepsNullsLast()
+        {
+            var root = new GameObject("F8 hierarchy sort test");
+            try
+            {
+                var laterSibling = new GameObject("later sibling");
+                laterSibling.transform.SetParent(root.transform, false);
+                var child = new GameObject("child");
+                child.transform.SetParent(laterSibling.transform, false);
+                var earlierSibling = new GameObject("earlier sibling");
+                earlierSibling.transform.SetParent(root.transform, false);
+                earlierSibling.transform.SetSiblingIndex(0);
+                var laterRoot = new GameObject("later root");
+                laterRoot.transform.SetParent(root.transform, false);
+
+                var sortMethod = typeof(BatchRenameTool).GetMethod(
+                    "SortObjectsByHierarchyOrder", BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.IsNotNull(sortMethod);
+                var sorted = (Object[])sortMethod.Invoke(null, new object[]
+                {
+                    new[] { laterRoot, child, laterSibling, null, earlierSibling }
+                });
+
+                CollectionAssert.AreEqual(
+                    new Object[] { earlierSibling, laterSibling, child, laterRoot, null }, sorted);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
         }
     }
 }

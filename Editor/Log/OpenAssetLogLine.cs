@@ -11,14 +11,22 @@ namespace F8Framework.Core.Editor
     public static class OpenAssetLogLine
     {
         [OnOpenAsset(0)]
+#if UNITY_6000_3_OR_NEWER
+        private static bool OnOpenAsset(EntityId entityId, int line)
+#else
         private static bool OnOpenAsset(int instanceID, int line)
+#endif
         {
             if (line <= 0)
             {
                 return false;
             }
             // 获取资源路径
+#if UNITY_6000_3_OR_NEWER
+            string assetPath = AssetDatabase.GetAssetPath(entityId);
+#else
             string assetPath = AssetDatabase.GetAssetPath(instanceID);
+#endif
             
             // 判断资源类型
             if (!assetPath.EndsWith(".cs"))

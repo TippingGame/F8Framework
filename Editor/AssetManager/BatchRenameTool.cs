@@ -5,6 +5,11 @@ using System.Text.RegularExpressions;
 using System;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+#if UNITY_6000_3_OR_NEWER
+using SceneOrderKey = UnityEngine.SceneManagement.SceneHandle;
+#else
+using SceneOrderKey = System.Int32;
+#endif
 
 namespace F8Framework.Core.Editor
 {
@@ -776,7 +781,7 @@ namespace F8Framework.Core.Editor
             }
 
             GameObject[] sortedObjects = (GameObject[])objects.Clone();
-            Dictionary<int, int> sceneOrderLookup = BuildSceneOrderLookup();
+            Dictionary<SceneOrderKey, int> sceneOrderLookup = BuildSceneOrderLookup();
 
             Array.Sort(sortedObjects,
                 (left, right) => CompareGameObjectsByHierarchyOrder(left, right, sceneOrderLookup));
@@ -791,7 +796,7 @@ namespace F8Framework.Core.Editor
         }
 
         private static int CompareGameObjectsByHierarchyOrder(GameObject left, GameObject right,
-            Dictionary<int, int> sceneOrderLookup)
+            Dictionary<SceneOrderKey, int> sceneOrderLookup)
         {
             if (ReferenceEquals(left, right))
             {
@@ -865,26 +870,31 @@ namespace F8Framework.Core.Editor
             return EditorUtility.NaturalCompare(GetObjectDisplayName(left), GetObjectDisplayName(right));
         }
 
-        private static Dictionary<int, int> BuildSceneOrderLookup()
+        private static Dictionary<SceneOrderKey, int> BuildSceneOrderLookup()
         {
-            Dictionary<int, int> sceneOrderLookup = new Dictionary<int, int>();
+            Dictionary<SceneOrderKey, int> sceneOrderLookup = new Dictionary<SceneOrderKey, int>();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 Scene scene = SceneManager.GetSceneAt(i);
-                sceneOrderLookup[scene.handle] = i;
+                sceneOrderLookup[GetSceneHandleKey(scene)] = i;
             }
 
             return sceneOrderLookup;
         }
 
-        private static int GetSceneOrder(Scene scene, Dictionary<int, int> sceneOrderLookup)
+        private static int GetSceneOrder(Scene scene, Dictionary<SceneOrderKey, int> sceneOrderLookup)
         {
-            if (sceneOrderLookup.TryGetValue(scene.handle, out int sceneOrder))
+            if (sceneOrderLookup.TryGetValue(GetSceneHandleKey(scene), out int sceneOrder))
             {
                 return sceneOrder;
             }
 
             return int.MaxValue;
+        }
+
+        private static SceneOrderKey GetSceneHandleKey(Scene scene)
+        {
+            return scene.handle;
         }
 
         private static List<int> GetHierarchyPath(Transform targetTransform)
