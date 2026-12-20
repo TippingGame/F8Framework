@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Event Monitor"
+  short_description: "Inspect event subscriptions during Play Mode"
+  default_prompt: "Use $f8-editor-event-workflow to inspect event subscriptions during Play Mode."

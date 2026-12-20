@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Setup"
+  short_description: "Initialize the launcher and check module startup order"
+  default_prompt: "Use $f8-foundation-bootstrap-workflow to initialize the launcher and check module startup order."

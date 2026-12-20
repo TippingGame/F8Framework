@@ -33,10 +33,22 @@ description: Use when working with IO/FileSystem tools — file read/write, dire
 
 ## Workflow
 
-1. Use `Util.IO` or `FileTools` class (check actual class name in source).
-2. All methods are static — no initialization needed.
-3. Handle platform differences: use `Application.persistentDataPath` for writable paths.
-4. Be careful with StreamingAssets on Android (read-only, in APK).
+1. Import `F8Framework.Core`. The static helpers here are nested under `Util.IO`.
+2. For replacement use `Util.IO.WriteFile(byte[] context, string fileFullPath)`, which creates missing folders and truncates the destination. The text overload `WriteTextFile` uses OpenOrCreate and WriteLine. A shorter replacement can leave old bytes at the end.
+3. Choose `Application.persistentDataPath` for player data or `Application.temporaryCachePath` for a disposable test. Write to a new temporary file first when a partially written result would be harmful.
+4. StreamingAssets is read-only on Android. Read packaged files via `SyncStreamingAssetsLoader`.
+
+```csharp
+var path = System.IO.Path.Combine(UnityEngine.Application.temporaryCachePath,
+                                  System.Guid.NewGuid().ToString("N") + ".json");
+try
+{
+    Util.IO.WriteFile(System.Text.Encoding.UTF8.GetBytes("{}"), path);
+    if (Util.Converter.Convert2String(Util.IO.ReadFile(path)) != "{}")
+        throw new System.IO.InvalidDataException("I/O mismatch");
+}
+finally { System.IO.File.Delete(path); }
+```
 
 ## Common error handling
 

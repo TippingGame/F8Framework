@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 HybridCLR"
+  short_description: "Prepare hot assemblies and check AOT metadata"
+  default_prompt: "Use $f8-features-hybridclr-workflow to prepare hot assemblies and check AOT metadata."

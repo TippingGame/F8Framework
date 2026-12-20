@@ -23,7 +23,7 @@ Do not silently invent a new UI manager, layer, prefab-loading path, or binding 
 
 ## Scope, paths, and routing
 
-Prefer `Assets/F8Framework`. If the project is package-based, apply the same relative paths below under `Packages/F8Framework`.
+Prefer `Assets/F8Framework`. If the project is package-based, apply the same relative paths below under `Packages/com.tippinggame.f8framework`.
 
 | Area | Source of truth |
 | --- | --- |
@@ -442,6 +442,22 @@ FF8.UI.SetCanvasScaler(
 
 There are three scaler overloads: Constant Pixel Size, Scale With Screen Size, and Constant Physical Size. The Scale With Screen Size overload uses `800 x 600` when no reference resolution is supplied. A camera is required for `ScreenSpaceCamera`; a wrong render mode or sort order can look like a loading failure. `SetCanvas(null, sortOrder, ...)` assigns the same sort order to every layer, so configure layers individually when the six default ordering values must remain distinct.
 
+## Runtime-built controls on a prefab root
+
+Keep a serialized RectTransform with one BaseView on the loadable prefab root. For a fixed reference layout, set the UI layer scaler to ScaleWithScreenSize with the authored resolution and `CanvasScaler.ScreenMatchMode.Expand`. Center the content rectangle and separately fit the background to the viewport. Test wider and taller screens and both languages.
+
+In Unity 6000.7 with uGUI 2.7, a custom Graphic or MaskableGraphic needs `[RequireComponent(typeof(CanvasRenderer))]`. When building controls dynamically, create a RectTransform and CanvasRenderer before adding a custom graphic. The standard Image, RawImage and Text types already declare this requirement. Omitting the renderer on a custom Button target can trigger a MissingComponentException in GraphicRaycaster every frame. Check every graphic in the actual instance, including generated and pooled children.
+
+```csharp
+// In a PlayMode test, after opening the view and creating its dynamic children
+foreach (var graphic in view.GetComponentsInChildren<UnityEngine.UI.Graphic>(true))
+    UnityEngine.Debug.Assert(graphic.TryGetComponent<UnityEngine.CanvasRenderer>(out _), graphic.name);
+```
+
+Create runtime children in OnAdded, keep their references, and remove them in OnBeforeRemove so a cached open cannot duplicate controls. ComponentBind can only scan objects present at edit time. Reserve generated markers for serialized children and keep runtime listeners outside them. Check older BaseView and BaseItem scripts for empty OnPlayViewTween overrides. Call the base implementation when there is no animation. When adding a custom animation to the current templates, replace the base call so OnViewOpen fires exactly once.
+
+Disable raycasts on decorative text and icons, and give modal backdrops a raycast target. When a page owns pooled controls, register tween owners, cancel tweens and return clones before destroying the page. Use BaseView.LoadAsset for tracked resources. On a cached reopen reacquire assets in OnAdded because Removed clears the asset tracker for both close modes. Test close, cached reopen, destruction and a real pointer operation in addition to callback tests.
+
 ## Editor utilities and common UI components
 
 Use `f8-editor-ui-workflow` for detailed editor operations. The current UI editor area provides:
@@ -489,11 +505,5 @@ Before declaring a UI task complete, perform as many checks as the environment a
 - Exercise Dialog queueing and Notify guid-based close when those layers are used.
 - Exercise Canvas/CanvasScaler at the target resolution and input path.
 - Check the Unity Console for missing config, asset, component, EventSystem, or duplicate-load errors.
-- Run the skill validator when editing this skill itself:
-
-```powershell
-python -X utf8 C:\Users\41269\.codex\skills\.system\skill-creator\scripts\quick_validate.py `
-  G:\Work\unity2021315f1pj\F8Framework\Assets\F8Framework\Tests\AISkills\f8framework-skills\features\f8-features-ui-workflow
-```
 
 In the final handoff, list changed files, the chosen layer and asset key, lifecycle/cleanup decisions, binding regeneration status, validation commands/results, and any Unity-only checks that could not be run outside the Editor.

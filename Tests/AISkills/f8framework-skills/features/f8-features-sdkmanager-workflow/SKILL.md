@@ -39,8 +39,8 @@ FF8.SDK.SDKStart("platformId", "channelId");         // Initialize SDK
 FF8.SDK.SDKLogin();                                   // Login
 FF8.SDK.SDKLogout();                                  // Logout
 FF8.SDK.SDKSwitchAccount();                           // Switch account
-FF8.SDK.SDKLoadVideoAd("adId", "adType");             // Load video ad
-FF8.SDK.SDKShowVideoAd("adId", "adType");             // Show video ad
+FF8.SDK.SDKLoadVideoAd("adId", "userId");             // Load video ad
+FF8.SDK.SDKShowVideoAd("adId", "userId");             // Show video ad
 FF8.SDK.SDKPay("serverNum", "serverName", "playerId",
     "playerName", "amount", "extra", "orderId",
     "productName", "productContent", "playerLevel",
@@ -52,13 +52,35 @@ FF8.SDK.SDKExitGame();                                // Exit game
 FF8.SDK.SDKToast("Native Toast");                      // Native toast
 ```
 
+## Local validation
+
+Create the message manager before testing SDK callbacks. In this version Unity Editor and standalone players instantiate `SDKBase` during `SDKStart`, which calls `SDKInit` internally. The base implementation produces no platform callback. Test the callback bridge explicitly in an isolated desktop test.
+
+```csharp
+#if UNITY_EDITOR || UNITY_STANDALONE
+// Import F8Framework.Core and F8Framework.Launcher.
+var sdk = FF8.SDK;
+int received = 0;
+System.Action onInit = () => received++;
+FF8.Message.AddEventListener(MessageEvent.SDKOnInitSuccess, onInit, sdk);
+try
+{
+    sdk.SDKStart("desktop", "offline");
+    sdk.OnInitSuccess("test");
+    UnityEngine.Debug.Assert(received == 1 && sdk.channelId == "offline");
+}
+finally { FF8.Message.RemoveEventListener(MessageEvent.SDKOnInitSuccess, onInit, sdk); }
+#endif
+```
+
+This checks event dispatch only. Record native integration, payment, login and ad results separately on supported targets with their test backends.
+
 ## Platform setup
 
 ### Android
-1. Choose correct Gradle version directory based on Unity version.
-3. Add `.xml` and `.aar` extensions respectively.
-4. Rebuild when switching Unity versions.
-5. Android Gradle version support: 6.1.1 (2021/2022), 7.6 (2023), 8.1+ (Unity 6).
+1. Check the installed Gradle version in the editor's AndroidPlayer tools. Select its matching folder under `Runtime/SDKManager/Plugins_Android`. The Unity 6000 samples cover Gradle 8.4, 8.11 and 8.13.
+2. For the bundled sample copy the matching AndroidManifest and UnityAndroidDemo-release to `Assets/Plugins/Android`. Merge pre-existing manifest changes instead of overwriting them.
+3. Add `.xml` and `.aar` extensions respectively. Recheck compatibility when switching editors.
 
 ### iOS
 - Modify `F8SDKInterfaceUnity.h` and `F8SDKInterfaceUnity.mm` for SDK integration.
@@ -100,6 +122,7 @@ FF8.SDK.SDKToast("Native Toast");                      // Native toast
 
 ## Cross-module dependencies
 
+- **Message**: SDK callbacks dispatch `MessageEvent` values through `MessageManager.Instance`.
 - **Build**: SDK setup affects build configuration.
 - **AssetManager**: WebGL/mini-game asset loading has special requirements.
 

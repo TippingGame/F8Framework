@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 HTTP Utilities"
+  short_description: "Parse directory listings and check HTTP availability"
+  default_prompt: "Use $f8-tools-net-workflow to parse directory listings and check HTTP availability."

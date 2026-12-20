@@ -18,7 +18,7 @@ description: Use when working with Coroutine/MainThread tools — coroutine util
 
 ## Sources of truth
 
-- Source directory: Assets/F8Framework/Runtime/Utility/Coroutine
+- Entry point `Runtime/Utility/Unity.cs`, host component `Runtime/Utility/Coroutine/CoroutineHelper.cs`, and worker dispatch `Runtime/Utility/UnityThread/UnityThreadSync.cs`.
 
 ## Key capabilities
 
@@ -29,10 +29,20 @@ description: Use when working with Coroutine/MainThread tools — coroutine util
 
 ## Workflow
 
-1. Use coroutine utilities for managed coroutine lifecycle.
-2. Dispatch to main thread when accessing Unity APIs from background threads.
-3. Combine with `LogF8.LogToMainThread()` for thread-safe logging.
-4. WebGL does not support multi-threading — use coroutines only.
+1. Import `F8Framework.Core`. Call `ModuleCenter.Initialize(this)` in the active launcher first. `Util.Unity.StartCoroutine` obtains that host and adds `CoroutineHelper` on first use.
+2. On the Unity thread keep the returned handle and call `Util.Unity.StopCoroutine(handle)` when its owner exits. Avoid globally stopping another feature's routines.
+3. For a worker result, obtain `UnityThreadSync.Instance` **on the Unity thread first** and queue `dispatcher.PostToUnityThread(_ => ApplyResult())` from the worker.
+4. Keep the coroutine-only path on targets without managed threads.
+
+```csharp
+// Invoke after bootstrap from a MonoBehaviour or procedure.
+System.Collections.IEnumerator Deferred(System.Action done)
+{
+    yield return null;
+    done();
+}
+var handle = Util.Unity.StartCoroutine(Deferred(() => UnityEngine.Debug.Log("next frame")));
+```
 
 ## Common error handling
 

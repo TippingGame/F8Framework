@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Obfuz"
+  short_description: "Check assembly selection and integration with HybridCLR"
+  default_prompt: "Use $f8-features-obfuz-workflow to check assembly selection and integration with HybridCLR."

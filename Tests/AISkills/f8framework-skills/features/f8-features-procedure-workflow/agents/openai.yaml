@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Game Flow"
+  short_description: "Build a game flow and verify procedure transitions"
+  default_prompt: "Use $f8-features-procedure-workflow to build a game flow and verify procedure transitions."

@@ -32,11 +32,16 @@ description: Use when working with StreamingAssets Loader tools — sync reading
 ## API quick reference
 
 ```csharp
-// Sync read all lines from StreamingAssets/config/
-string[] files = SyncStreamingAssetsLoader.Instance.ReadAllLines("config/fileindex.txt");
-
-// Release resources after use
-SyncStreamingAssetsLoader.Instance.Close();
+// Import F8Framework.Core. Use paths relative to StreamingAssets.
+var loader = SyncStreamingAssetsLoader.Instance;
+try
+{
+    const string path = "config/fileindex.txt";
+    if (!loader.FileExists(path)) throw new System.IO.FileNotFoundException(path);
+    string[] files = loader.ReadAllLines(path);
+    if (files.Length == 0) throw new System.IO.InvalidDataException(path);
+}
+finally { loader.Close(); }
 ```
 
 ## Workflow
@@ -44,7 +49,8 @@ SyncStreamingAssetsLoader.Instance.Close();
 1. Use `SyncStreamingAssetsLoader` for reading StreamingAssets files.
 2. On Android, uses ICSharpCode.SharpZipLib.Zip to read from APK directly.
 3. Call `Close()` after reading to release resources.
-4. On other platforms, reads directly from file system.
+4. `LoadBytes` and `LoadText` can return null when absent. `ReadAllLines` drops blank lines and can return an empty array. Guard `LoadJson<T>` against missing or malformed input.
+5. On desktop, confirm the file exists in the built player's StreamingAssets directory. On WebGL load via UnityWebRequest instead of using this filesystem path.
 
 ## Common error handling
 

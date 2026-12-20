@@ -25,16 +25,17 @@ description: Use when working with PlayModePlus editor tools — editor play mod
 | Feature | Description |
 |---------|-------------|
 | **Play Mode Enhancement** | Additional editor features active during Play Mode |
-| **Quick Restart** | Convenience tools for rapid iteration |
-| **State Inspection** | Enhanced state visualization during play |
+| **Scene selection** | Play a selected scene and remember its path |
+| **Toolbar tools** | FPS/time sliders, screenshot capture, missing-reference search and build/profile shortcuts |
 
 ## Workflow
 
-1. PlayModePlus features are automatically active in Editor.
-2. Leverage enhanced play mode features during development.
-3. Features only affect Editor — no runtime impact on builds.
+1. `ToolbarInitializer` attempts registration after an editor load. Toolbar reflection depends on editor internals. In Unity 6000.3+ check `MainToolbarWindow` availability if controls are absent. In batch mode use the manager directly.
+2. Call `new PlayModeManager().GenerateSceneList()` to refresh scenes after asset changes. `sceneAssets[i]` and `displayNames[i]` are paired. Duplicate names include parent folders. Match by asset path. Discovery includes examples outside Build Settings.
+3. `PlayScene()` sets the editor start scene and enters Play Mode, or stops it when already running. Use a read-only scene list check during automation. Save and restore a custom start scene if changing it. Toolbar initialization can reset the override through `EditorStartScene()`.
+4. These scripts live in an editor assembly. The PlayerSettings preset tool can still modify project settings used by subsequent builds.
 
 ## Output checklist
 
-- PlayModePlus features acknowledged.
-- Editor environment optimized for development workflow.
+- Expected scene path found and duplicate scene labels differentiated.
+- Previous start scene preserved, or change documented.

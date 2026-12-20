@@ -5,7 +5,7 @@ description: Use when implementing or troubleshooting Obfuz feature workflows â€
 
 # Obfuz Feature Workflow
 
-> **âš ï¸ IMPORTANT**: Before using this feature, you **MUST** formally initialize F8Framework in the launch sequence. Ensure `ModuleCenter.Initialize(this);` has run first.
+> Package setup and editor compilation run outside gameplay. Initialize F8 before using runtime modules in a game launcher.
 
 
 ## Use this skill when
@@ -28,8 +28,8 @@ description: Use when implementing or troubleshooting Obfuz feature workflows â€
 - Launcher/build integration points:
   - `Assets/F8Framework/Editor/F8Helper/F8Helper.cs`
   - hot-update entry `LoadDll.cs` in the target project
-- Obfuz package / extension behavior as referenced by the test docs:
-  - `Assets/Packages/com.code-philosophy.obfuz4hybridclr/README.md`
+- Resolve the separate `com.code-philosophy.obfuz` package. Inspect `Editor/Settings/AssemblySettings.cs` and `Editor/Settings/ObfuzSettings.cs` for actual field names.
+- For combined builds also locate `com.code-philosophy.obfuz4hybridclr` via the project package registry or embedded sources. The extension is optional and has no fixed Assets path.
 
 ## Key settings and integration points
 
@@ -39,20 +39,17 @@ description: Use when implementing or troubleshooting Obfuz feature workflows â€
 | `AssembliesToObfuscate` | Add `Assembly-CSharp`, `F8Framework.Core`, `F8Framework.Launcher`, `F8Framework.F8ExcelDataClass`. |
 | `NonObfuscatedButReferencingObfuscatedAssemblies` | Add `F8Framework.Core.Editor`, `F8Framework.Tests`, `F8Framework.ExcelData.Runtime`. Keep `F8Framework.ExcelData.Runtime` out of `AssembliesToObfuscate`. |
 | HybridCLR prebuild | Replace the HybridCLR-only prebuild command with `Obfuz4HybridCLR.PrebuildCommandExt.GenerateAll();`. |
-| Encryption init | Move Obfuz `EncryptionService` initialization code to the hot-update entry `LoadDll.cs`. |
-| API compatibility | Set `Api Compatibility Level` to `.NET Framework`. |
+| Encryption init | For a combined hot-update build, arrange initialization in the AOT host before loading dependent assemblies. Use the generated code from the installed package. |
+| API compatibility | Check the active target profile when compilation fails. The F8 integration sample recommends `.NET Framework` for compatibility issues. |
 
 ## Workflow
 
-1. Import Obfuz into Unity first.
-2. Generate the Obfuz key by following the official quick-start guide, and mount the generated initialization code.
-3. Open the `ObfuzSettings` window and populate the two assembly lists exactly as documented in `Tests/Obfuz/README.md` and `README_EN.md`.
-4. If the project uses HybridCLR, update `F8Helper.cs`:
-   - in `GenerateCopyHotUpdateDll`, replace the prebuild command with `Obfuz4HybridCLR.PrebuildCommandExt.GenerateAll();`
-   - uncomment the branch that redirects DLL output to `GetObfuscatedHotUpdateAssemblyOutputPath(...)`
-5. Move the Obfuz `EncryptionService` initialization code into the hot-update entry `LoadDll.cs`.
-6. Set `Api Compatibility Level` to `.NET Framework`.
-7. Run F8 / build the project and verify the obfuscated output still works.
+1. Verify package identity and version before editing the project. For Obfuz 3.1.0 the C# fields on `Obfuz.Settings.AssemblySettings` use lower camel case, `assembliesToObfuscate` and `nonObfuscatedButReferencingObfuscatedAssemblies`.
+2. Validate the documented sets against assemblies in the actual build. Exclude absent tests. Check additional game modules referencing selected assemblies. Ensure the two lists are disjoint. In 3.1.0 `GetAssembliesToObfuscate()` may include `Obfuz.Runtime` automatically. `GetObfuscationRelativeAssemblyNames()` also includes non-obfuscated readers.
+3. Inventory reflection, serialization and entry points used by F8. Verify preservation of required types and members using the installed package's annotation support. Check save and configuration round trips.
+4. For an Obfuz-only deployment use the package's initialization and generation workflow. Keep generated secrets out of source control. For a combined HybridCLR deployment, first resolve duplicate `dnlib.dll` imports using the integration package's supported setup. Two files can have identical assembly identities and different contents. Confirm the `Obfuz4HybridCLR.Editor` extension is installed before referencing its types.
+5. In combined builds the F8 `GenerateCopyHotUpdateDll` template is disabled by default. Activate the intended prebuild path only. Verify `Obfuz4HybridCLR.PrebuildCommandExt.GenerateAll()` and the output path against the installed extension. Check expected files on disk before redirecting any DLL copy.
+6. Record managed compilation and settings checks separately from a real transformed player. Verify that the built player starts and that F8 configuration, reflection, saves and hot loads still work on the target.
 
 ## Common error handling
 
@@ -68,7 +65,7 @@ description: Use when implementing or troubleshooting Obfuz feature workflows â€
 ## Cross-module dependencies
 
 - **HybridCLR**: Required when hot-update DLLs also need Obfuz processing.
-- **Build/F8Helper**: Obfuscation is wired into the prebuild/build pipeline.
+- **Build/F8Helper**: Verify explicit integration with the prebuild pipeline before relying on F8 menu actions.
 - **ExcelTool / Config**: Real-time Excel reload may need `FF8.Config.RuntimeLoadAll()` after integration.
 
 ## Output checklist

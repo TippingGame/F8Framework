@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Text, JSON and XML"
+  short_description: "Serialize and read structured text with F8 helpers"
+  default_prompt: "Use $f8-tools-text-json-xml-workflow to serialize and read structured text with F8 helpers."

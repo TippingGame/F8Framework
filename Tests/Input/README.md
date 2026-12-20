@@ -21,6 +21,9 @@
 ### 视频教程：[【Unity框架】（15）输入系统管理](https://www.bilibili.com/video/BV1kVXDYDEXj)
 
 ### 使用方法
+
+默认启动器和 `FF8.Input` 会根据 Active Input Handling 选择输入助手。仅启用新版时使用 `InputSystemHelper`，旧版和 Both 模式保留 `DefaultInputHelper` 及虚拟设备。Both 模式下需要 Input Actions 时，请显式调用 `UseInputSystem`。
+
 1. 使用 Unity 定义的 `KeyCode`
    * 例如：`FF8.Input.GetKeyDown(KeyCode.M)`
    * 也支持组合键，例如：`FF8.Input.GetKeyDown(KeyCode.LeftControl, KeyCode.LeftAlt, KeyCode.M)`

@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 File I/O"
+  short_description: "Write and verify files in Unity player data paths"
+  default_prompt: "Use $f8-tools-io-filesystem-workflow to write and verify files in Unity player data paths."

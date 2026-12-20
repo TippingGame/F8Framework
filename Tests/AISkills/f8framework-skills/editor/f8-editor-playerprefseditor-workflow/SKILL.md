@@ -31,11 +31,13 @@ description: Use when working with PlayerPrefsEditor tools — viewing, editing,
 
 ## Workflow
 
-1. Open PlayerPrefs Editor from the F8Framework menu.
+1. Open `开发工具/PlayerPrefs Editor`. The window reads preferences for the current editor company/product. A standalone build may have separate data.
 2. View all stored key-value pairs with types.
 3. Edit values directly in the editor window.
-4. Delete unwanted keys.
+4. Limit deletion to identified project keys. The toolbar's Delete all action includes Unity-defined keys. Use a unique temporary key in automated checks, assert the typed value, and remove it in a finally block.
 5. Use to debug Audio volume/switch settings, Storage data, etc.
+
+The window probes strings, floats, then integers. It uses `<bgTool_error_24072017>`, NaN and `int.MinValue` as missing-value sentinels. An entry that stores one of those exact values may be absent. Check with `PlayerPrefs.HasKey` and the matching typed getter when investigating a missing entry. The data model `PreferenceEntry.ValueAsString()` and the duplicate-key validator can run without opening a window or starting a registry monitor.
 
 ## Output checklist
 

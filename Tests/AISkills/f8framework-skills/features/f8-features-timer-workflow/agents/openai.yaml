@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Timers"
+  short_description: "Schedule timed actions and test cancellation"
+  default_prompt: "Use $f8-features-timer-workflow to schedule timed actions and test cancellation."

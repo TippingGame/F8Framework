@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 SDK Integration"
+  short_description: "Initialize platform SDKs and verify callback delivery"
+  default_prompt: "Use $f8-features-sdkmanager-workflow to initialize platform SDKs and verify callback delivery."

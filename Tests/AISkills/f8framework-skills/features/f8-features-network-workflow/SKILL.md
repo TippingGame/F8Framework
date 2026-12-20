@@ -39,71 +39,74 @@ description: Use when implementing or troubleshooting Network feature workflows 
 ## API quick reference
 
 ### TCP/KCP Client
+
+Import `F8Framework.Core` and `F8Framework.Launcher`. Keep one launcher driving `ModuleCenter.Update()`. Start a test peer on an ephemeral loopback port before using this client example.
+
 ```csharp
-TcpClientChannel client = new TcpClientChannel("TCP_CLIENT");
-// or KcpClientChannel client = new KcpClientChannel("KCP_CLIENT");
-
-client.OnConnected += () => LogF8.LogNet("Connected");
-client.OnDataReceived += (byte[] data) => LogF8.LogNet(Encoding.UTF8.GetString(data));
-client.OnDisconnected += () => LogF8.LogNet("Disconnected");
-
+// Coroutine body. Supply port for a TCP peer that echoes Telepathy frames.
+var client = new TcpClientChannel("TCP_CLIENT");
+byte[] ping = { 0x46, 0x38 };
+bool sent = false, echoed = false;
+client.OnConnected += () => sent = client.SendMessage(ping);
+client.OnDataReceived += data =>
+    echoed = data.Length >= 2 && data[0] == ping[0] && data[1] == ping[1];
 FF8.Network.AddChannel(client);
-client.Connect("127.0.0.1", 8010);
-client.SendMessage(Encoding.UTF8.GetBytes("Hello"));
-client.Disconnect();
-client.Close();
+try
+{
+    client.Connect("127.0.0.1", port);
+    float stop = UnityEngine.Time.realtimeSinceStartup + 8;
+    while (!echoed && UnityEngine.Time.realtimeSinceStartup < stop)
+        yield return null;
+    if (!sent || !echoed) throw new System.TimeoutException("TCP echo failed");
+}
+finally
+{
+    client.Close();
+    FF8.Network.RemoveChannel(client);
+}
 ```
+
+- `Connect` is asynchronous. Send after `OnConnected`. TCP uses Telepathy framing with a four-byte big-endian payload length.
+- The TCP channel forwards the pooled ArraySegment backing array as `byte[]`. Decode the known fixed-size payload during the callback. Its array length can exceed the message length. For variable sizes preserve the original segment bounds in the adapter or define validated framing at the application layer.
+- `Close` disconnects and `RemoveChannel` queues deregistration. Allow the next update to process removal. Use `KcpClientChannel` with a KCP peer for reliable UDP.
 
 ### TCP/KCP Server
 ```csharp
-TcpServerChannel server = new TcpServerChannel("TCP_SERVER", 8010);
-
-server.OnConnected += (int conv, string ip) => LogF8.LogNet($"Client {conv} connected from {ip}");
-server.OnDataReceived += (int conv, byte[] data) => LogF8.LogNet($"Data from {conv}");
-server.OnDisconnected += (int conv) => LogF8.LogNet($"Client {conv} disconnected");
-
+var server = new TcpServerChannel("TCP_SERVER", 8010);
+server.OnConnected += (id, ip) => LogF8.LogNet($"Client {id} connected from {ip}");
+server.OnDataReceived += (id, data) => LogF8.LogNet($"Data from {id}");
+server.OnDisconnected += id => LogF8.LogNet($"Client {id} disconnected");
+if (!server.Start()) throw new System.InvalidOperationException("TCP start failed");
 FF8.Network.AddChannel(server);
-server.Start();
-server.Close();
+// Keep server alive. On teardown call server.Close() and FF8.Network.RemoveChannel(server).
 ```
 
 ### WebSocket Client
+
+Import `System` and `JamesFrowen.SimpleWeb`. Reference the bundled SimpleWebTransport assembly. Declare a field `SimpleWebClient wsClient`, call `wsClient.ProcessMessageQueue()` in Update and `wsClient.Disconnect()` during teardown. This example sends a message once connected.
+
 ```csharp
-TcpConfig tcpConfig = new TcpConfig(noDelay: true, sendTimeout: 5000, receiveTimeout: 5000);
-SimpleWebClient wsClient = SimpleWebClient.Create(maxMessageSize, maxMessagePerTick, tcpConfig);
-
-wsClient.onConnect += () => { };
+var tcpConfig = new TcpConfig(true, 5000, 5000);
+wsClient = SimpleWebClient.Create(32000, 100, tcpConfig);
+wsClient.onConnect += () => wsClient.Send(new ArraySegment<byte>(new byte[] { 1, 2 }));
 wsClient.onDisconnect += () => { };
-wsClient.onData += (ArraySegment<byte> data) => { };
-wsClient.onError += (Exception e) => { };
-
-wsClient.Connect(new Uri("ws://127.0.0.1:7778")); // or wss://
-
-// Must call in Update:
-wsClient.ProcessMessageQueue();
-
-// Send data:
-wsClient.Send(new ArraySegment<byte>(bytes));
-wsClient.Disconnect();
-
-// Use clientUseWss to toggle ws/wss scheme in UriBuilder
+wsClient.onData += data => LogF8.LogNet($"Received {data.Count} bytes");
+wsClient.onError += e => LogF8.LogNet(e.Message);
+wsClient.Connect(new Uri("ws://127.0.0.1:7778"));
 ```
 
 ### WebSocket Server
+
+Use the bundled server on a supported desktop target. Supply a configured `SslConfig` and a valid port. Declare a field `SimpleWebServer wsServer`, call `wsServer.ProcessMessageQueue()` in Update and `wsServer.Stop()` on teardown. The echo callback uses the received segment while its buffer is valid.
+
 ```csharp
-TcpConfig tcpConfig = new TcpConfig(true, 5000, 5000);
-SslConfig sslConfig = SslConfigLoader.Load(sslEnabled, certPath, SslProtocols.Tls12);
-SimpleWebServer wsServer = new SimpleWebServer(maxMessagePerTick, tcpConfig, maxMessageSize, maxHandShakeSize, sslConfig);
-
-wsServer.onConnect += (int id, string ip) => { };
-wsServer.onDisconnect += (int id) => { };
-wsServer.onData += (int id, ArraySegment<byte> data) => { };
-wsServer.onError += (int id, Exception e) => { };
-
-wsServer.Start((ushort)port);
-wsServer.ProcessMessageQueue(); // In Update
-wsServer.SendOne(clientId, segment);
-wsServer.Stop();
+var tcpConfig = new TcpConfig(true, 5000, 5000);
+wsServer = new SimpleWebServer(100, tcpConfig, 32000, 5000, sslConfig, 1000);
+wsServer.onConnect += connection => LogF8.LogNet($"Connected {connection.Id}");
+wsServer.onDisconnect += connection => LogF8.LogNet($"Disconnected {connection.Id}");
+wsServer.onData += (connection, data) => wsServer.SendOne(connection, data);
+wsServer.onError += (connection, error) => LogF8.LogNet(error.Message);
+wsServer.Start(checked((ushort)port));
 ```
 
 ### Optional multi-threading
@@ -116,7 +119,7 @@ FF8.Network.StartThread(); // Note: WebGL does not support threads
 1. Choose protocol: TCP (reliable), KCP (reliable UDP, low latency), WebSocket (browser/cross-platform).
 2. Create channel with name and port.
 3. Register connection callbacks before connecting.
-4. Add channel to `FF8.Network`.
+4. Add TCP and KCP channels to `FF8.Network`. The standalone SimpleWeb objects have their own queue.
 5. For WebSocket, call `ProcessMessageQueue()` in Update.
 6. Serialize data as `byte[]` for transmission.
 7. Handle reconnection logic in `OnDisconnected` callback.
@@ -132,7 +135,7 @@ FF8.Network.StartThread(); // Note: WebGL does not support threads
 
 ## Cross-module dependencies
 
-- None — Network is self-contained.
+- ModuleCenter drives TCP and KCP ticks unless the separate network thread is explicitly enabled. Marshal Unity API access to the Unity thread when using the threaded path.
 
 ## Output checklist
 

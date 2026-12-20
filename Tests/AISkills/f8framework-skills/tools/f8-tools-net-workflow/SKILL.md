@@ -1,6 +1,6 @@
 ---
 name: f8-tools-net-workflow
-description: Use when working with Net tools — HTTP request helpers and web utility functions in F8Framework.
+description: Use F8Framework Util.Net to parse HTTP directory listings, check HTTP status or inspect local addresses. For file downloads use f8-features-download-workflow.
 ---
 
 # Net Tools Workflow
@@ -9,8 +9,8 @@ description: Use when working with Net tools — HTTP request helpers and web ut
 
 ## Use this skill when
 
-- The task involves HTTP requests, web utilities, or URL manipulation.
-- The user needs simple HTTP GET/POST without full networking module.
+- Parse a known HTML directory listing or check URI availability.
+- Choose a transport for a single file, status check or long-lived connection.
 
 ## Path resolution
 
@@ -20,32 +20,22 @@ description: Use when working with Net tools — HTTP request helpers and web ut
 
 - Source file: Assets/F8Framework/Runtime/Utility/Net.cs
 
-## Key capabilities
-
-- HTTP GET/POST requests
-- URL encoding/decoding
-- Web request utilities
-- Response parsing
-- Timeout handling
-
 ## Workflow
 
-1. Use `Util.Net` (or similar) class methods for HTTP operations.
-2. For persistent connections, use the Network module instead.
-3. Net.cs is for simple one-off HTTP requests.
-4. Handle timeouts and network errors in callbacks.
+1. Import `F8Framework.Core`. `Util.Net.GetUrlFiles(html, ref names)` appends the displayed link names to a non-null list. The parser expects one simple double-quoted anchor per line. It ignores parent entries named `../`.
+2. `PingURI(url)`, `PingUrlRootFiles(url)` and recursive `PingUrlFileList(url, ref files)` perform blocking requests. Keep them off Unity's main thread. They do not expose per-call cancellation or async callbacks.
+3. For general GET or POST, timeouts and response bodies use UnityWebRequest. Use `FF8.Download` for downloads to files and `FF8.Network` for persistent channels.
+4. Prefer this deterministic parser fixture in offline validation. Verify HTTP transfer separately against a temporary loopback server.
 
-## Comparison with Network module
-
-| Feature | Net (Tools) | Network (Features) |
-|---------|-------------|-------------------|
-| Use case | Simple HTTP requests | Persistent TCP/KCP/WebSocket |
-| Protocol | HTTP only | TCP, KCP, WebSocket |
-| Connection | One-off | Persistent |
-| Module init | Not needed | Required |
+```csharp
+var names = new System.Collections.Generic.List<string>();
+Util.Net.GetUrlFiles("<a href=\"data.json\">data.json</a>", ref names);
+if (names.Count != 1 || names[0] != "data.json")
+    throw new System.IO.InvalidDataException("Listing mismatch");
+```
 
 ## Output checklist
 
-- HTTP method selected (GET/POST).
-- Timeout configured.
-- Response handling implemented.
+- Choose a parser for an existing index, or a transport for a network request.
+- Validate the expected names or response body.
+- For network operations, handle timeouts and failures.

@@ -30,10 +30,10 @@ description: Use when working with Assembly Reflection tools — type discovery,
 
 ## Workflow
 
-1. Use Assembly.cs static methods for type discovery.
-2. Results are typically cached internally for performance.
-3. Used internally by ModuleCenter for auto-discovering StaticModules and ActivityModules.
-4. Used by ProcedureManager for auto-discovering ProcedureNodes.
+1. Import `F8Framework.Core`. Query a fully qualified type name, e.g. `Util.Assembly.GetType(typeof(MyConfig).FullName)`. Guard the null result. For nested types, use `FullName` to preserve the CLR separator.
+2. To find implementations only in one assembly use `Util.Assembly.GetDerivedTypes<IMyService>(typeof(MyService).Assembly)`.
+3. This helper captures a snapshot of loaded assemblies. After loading additional assemblies, refresh with `Util.Assembly.SetDomainAssemblies(System.AppDomain.CurrentDomain.GetAssemblies())`. The name lookup iterates the snapshot on every call.
+4. For AOT builds preserve types referenced only by reflection. Check that the expected type and member resolve in a player build.
 
 ## Output checklist
 

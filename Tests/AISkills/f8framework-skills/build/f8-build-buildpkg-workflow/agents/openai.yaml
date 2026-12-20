@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Packaging"
+  short_description: "Build a player or update and verify output files"
+  default_prompt: "Use $f8-build-buildpkg-workflow to build a player or update and verify output files."

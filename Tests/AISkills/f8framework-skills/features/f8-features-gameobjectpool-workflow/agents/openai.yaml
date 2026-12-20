@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Object Pools"
+  short_description: "Spawn, reset and return pooled GameObjects"
+  default_prompt: "Use $f8-features-gameobjectpool-workflow to spawn, reset and return pooled GameObjects."

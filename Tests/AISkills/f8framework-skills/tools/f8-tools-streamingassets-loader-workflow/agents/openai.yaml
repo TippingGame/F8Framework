@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 StreamingAssets"
+  short_description: "Read packaged files on supported Unity platforms"
+  default_prompt: "Use $f8-tools-streamingassets-loader-workflow to read packaged files on supported Unity platforms."

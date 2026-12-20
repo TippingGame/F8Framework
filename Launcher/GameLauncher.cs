@@ -17,7 +17,7 @@ namespace F8Framework.Launcher
 
             // 按顺序创建模块，可按需添加
             FF8.Message = ModuleCenter.CreateModule<MessageManager>();
-            FF8.Input = ModuleCenter.CreateModule<InputManager>(new DefaultInputHelper());
+            FF8.Input = FF8.CreateInputModule();
             FF8.Storage = ModuleCenter.CreateModule<StorageManager>();
             FF8.Timer = ModuleCenter.CreateModule<TimerManager>();
             FF8.Procedure = ModuleCenter.CreateModule<ProcedureManager>();

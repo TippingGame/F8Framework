@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 UI Views"
+  short_description: "Open, refresh and close views with lifecycle checks"
+  default_prompt: "Use $f8-features-ui-workflow to open, refresh and close views with lifecycle checks."

@@ -17,7 +17,7 @@ description: Use when implementing or troubleshooting GameObjectPool feature wor
 ## Path resolution
 
 1. Prefer project source at Assets/F8Framework.
-2. If F8Framework is installed as a package, use Packages/F8Framework.
+2. If F8Framework is installed as a package, use Packages/com.tippinggame.f8framework.
 3. For usage docs, read: Assets/F8Framework/Tests/GameObjectPool/README.md
 
 ## Sources of truth
@@ -30,7 +30,7 @@ description: Use when implementing or troubleshooting GameObjectPool feature wor
 
 | Class | Role |
 |-------|------|
-| `GameObjectPoolManager` | Core module. Access via `FF8.GameObjectPool`. |
+| `GameObjectPool` | Core module. Access via `FF8.GameObjectPool`. |
 | `F8GameObjectPool` | Individual pool instance with capacity, callbacks, and settings. |
 | `PoolsPreset` | ScriptableObject for pre-configured pool definitions. |
 | `IPoolable` | Interface for spawn/despawn callbacks on pooled objects. |
@@ -40,9 +40,10 @@ description: Use when implementing or troubleshooting GameObjectPool feature wor
 
 ### Spawn and despawn
 ```csharp
-// Spawn by name, prefab, or component
-GameObject clone = FF8.GameObjectPool.Spawn("prefabName");
+// Spawn by prefab to create its pool on demand.
 GameObject clone = FF8.GameObjectPool.Spawn(prefab);
+// Spawn(prefab.name) requires an existing pool with that exact name.
+// Alternative for a component prefab
 MyComp comp = FF8.GameObjectPool.Spawn(compPrefab, Vector3.zero, Quaternion.identity, parent);
 
 // Despawn (with optional delay)
@@ -59,7 +60,7 @@ FF8.GameObjectPool.InstallPools(poolsPreset);
 
 // Get pool reference
 F8GameObjectPool pool = FF8.GameObjectPool.GetPoolByPrefab(prefab);
-F8GameObjectPool pool = FF8.GameObjectPool.GetPoolByPrefabName("PrefabName");
+F8GameObjectPool namedPool = FF8.GameObjectPool.GetPoolByPrefabName("PrefabName");
 
 // Clone status
 PoolableStatus status = FF8.GameObjectPool.GetCloneStatus(clone);
@@ -76,10 +77,11 @@ FF8.GameObjectPool.DestroyAllPools(immediately: false);
 
 ### Pool configuration
 ```csharp
-pool.Init();                            // Init with cached prefab
-pool.Init(prefab);
-pool.PopulatePool(16);                  // Pre-instantiate
-pool.SetCapacity(32);                    // Max capacity
+// A pool obtained after Spawn or InstallPools is already initialized.
+// On an uninitialized F8GameObjectPool only, use Init(prefab) once.
+pool.SetCapacity(32);                    // Must cover all existing clones.
+if (pool.AllClonesCount < 16)
+    pool.PopulatePool(16 - pool.AllClonesCount); // Adds clones to the existing count.
 pool.SetBehaviourOnCapacityReached(BehaviourOnCapacityReached.Recycle);
 pool.SetDespawnType(DespawnType.DeactivateAndHide);
 pool.SetCallbacksType(CallbacksType.Interfaces);
@@ -118,6 +120,12 @@ public class MyPooledObject : MonoBehaviour, IPoolable
     public void OnDespawn() { /* Cleanup */ }
 }
 ```
+
+## Returning pooled UI children safely
+
+When creating a pool from a prefab at runtime, use `Spawn(prefab, parent, false)` before `GetPoolByPrefab(prefab)`. The default capacity is 32. Raise capacity before populating a larger board. On each spawn restore local position, scale, rotation and any mutated image or button state. Use `DespawnType.DeactivateAndHide` so returned clones leave the current page. Cancel owned tweens and despawn before deleting that page. Destroy the pool when its unique runtime source is retired. Leave shared pools alive for other views.
+
+Verify the expected SpawnedClonesCount, DespawnedClonesCount and AllClonesCount after two cycles. The second cycle should reuse clones if the capacity covers the peak count. For optional checks use TryGetPoolByPrefab. GetPoolByPrefab logs an error in debug builds on a missing pool.
 
 ## Workflow
 

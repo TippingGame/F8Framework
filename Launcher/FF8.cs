@@ -60,12 +60,22 @@ namespace F8Framework.Launcher
             set => _message = value;
         }
 
+        internal static InputManager CreateInputModule()
+        {
+            // 仅启用新版输入时不能调用 UnityEngine.Input。Both 模式保留原有虚拟设备。
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            return ModuleCenter.CreateModule<InputManager>(new InputSystemHelper());
+#else
+            return ModuleCenter.CreateModule<InputManager>(new DefaultInputHelper());
+#endif
+        }
+
         public static InputManager Input
         {
             get
             {
                 if (_inputManager == null)
-                    _inputManager = ModuleCenter.CreateModule<InputManager>(new DefaultInputHelper());
+                    _inputManager = CreateInputModule();
                 return _inputManager;
             }
             set => _inputManager = value;

@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Data and Archives"
+  short_description: "Use F8 encryption, compression and ZIP helpers"
+  default_prompt: "Use $f8-tools-encryption-compression-zip-workflow to use F8 encryption, compression and ZIP helpers."

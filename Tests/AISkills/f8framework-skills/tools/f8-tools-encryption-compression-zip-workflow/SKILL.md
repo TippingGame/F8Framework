@@ -34,28 +34,28 @@ description: Use when working with Encryption/Compression/Zip tools — AES encr
 - Used by AssetManager for AB encryption
 
 ```csharp
-// Example: Create encryptor
-var aes = new Util.OptimizedAES(key: "AES_Key", iv: null);
-byte[] encrypted = aes.Encrypt(plainBytes);
-byte[] decrypted = aes.Decrypt(encrypted);
+// Import F8Framework.Core. The application supplies keyMaterial and plainBytes.
+var aes = new Util.OptimizedAES(keyMaterial, iv: null);
+byte[] encrypted = Util.Encryption.AES_Encrypt(plainBytes, aes);
+byte[] decrypted = Util.Encryption.AES_Decrypt(encrypted, aes);
 ```
 
 ### Compression (Compression.cs)
 - Data compression/decompression
-- GZip format support
+- `Util.Compression.CompressBytes` prepends a 4-byte length to a GZip stream. Pair with `DecompressBytes`. `CompressString` / `DecompressString` also apply Base64. Use a ZIP archive for file sharing.
 - Used for reducing data transmission size
 
 ### Zip (ZipHelper.cs)
 - ZIP archive creation and extraction
 - File-level ZIP operations
-- Used by SyncStreamingAssetsLoader for Android StreamingAssets access
+- `Util.ZipHelper.Zip(new[] { sourceFile }, archivePath)` and `Util.ZipHelper.UnZipFile(archivePath, destinationFolder)` return success flags. Create the parent directory and choose a fresh archive path because Zip removes a pre-existing archive. Verify extracted contents in an isolated temporary directory.
 - Based on ICSharpCode.SharpZipLib
 
 ## Workflow
 
 1. For encryption: create `OptimizedAES` instance with key.
-2. For compression: use Compression class static methods.
-3. For ZIP: use ZipHelper for archive operations.
+2. Use `Util.Compression` static methods for trusted payloads.
+3. Use `Util.ZipHelper` for archives. Check success, extracted filenames and bytes before reporting the result.
 4. Storage module uses encryption automatically when configured.
 5. No module initialization needed — pure utility classes.
 
@@ -70,5 +70,5 @@ byte[] decrypted = aes.Decrypt(encrypted);
 ## Output checklist
 
 - Encryption/compression/ZIP method selected.
-- Keys and parameters configured.
+- For encryption only, supply key material at runtime. Avoid hard-coded keys in the sample project.
 - Error handling for crypto/IO failures.

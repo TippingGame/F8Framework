@@ -28,7 +28,7 @@ description: Use when implementing or troubleshooting Tween feature workflows â€
 
 | Class | Role |
 |-------|------|
-| `TweenManager` | Core module. Access via `FF8.Tween`. |
+| `Tween` | Core module. Access via `FF8.Tween`. |
 | `BaseTween` | Tween handle with chain methods. |
 | `SequenceManager` | Creates and manages animation sequences. |
 | `Ease` | Easing curves (Linear, EaseOutQuad, EaseOutBounce, etc.). |
@@ -100,6 +100,21 @@ FF8.Tween.CancelTween(id);
 gameObject.CancelAllTweens();
 ```
 
+### Cancel animation before reusing an object
+
+`Tween.CancelTween(GameObject)` looks up connections registered by `BaseTween.SetOwner`. Calling a transform extension alone does not register that connection. Bind every tween that should be cancelled when the object is reused. Reset transform and visual state before the next spawn.
+
+```csharp
+// On spawn
+tile.transform.localScale = Vector3.zero;
+tile.ScaleTween(Vector3.one, .15f).SetEase(Ease.EaseOutBack).SetOwner(tile);
+// Later, on removal or interruption
+tile.CancelAllTweens();
+FF8.GameObjectPool.Despawn(tile);
+```
+
+For value tweens, use an explicit owner or retain a valid tween ID. Test immediate cancellation, then reuse the same instance and verify its position and scale after the original duration.
+
 ### Value tweens
 ```csharp
 FF8.Tween.ValueTween(0f, 100f, 3f).SetOnUpdateFloat((float v) => { });
@@ -128,13 +143,18 @@ FF8.Tween.KillSequence(seq);    // Stop and recycle
 
 ### Coroutine and async support
 ```csharp
-// Coroutine
-yield return gameObject.Move(Vector3.one, 1f);
-yield return sequence;
+// Choose one method for the active sequence.
+System.Collections.IEnumerator PlayInCoroutine(Sequence sequence)
+{
+    yield return gameObject.Move(Vector3.one, 1f);
+    yield return sequence;
+}
 
-// async/await
-await gameObject.Move(Vector3.one, 1f);
-await sequence;
+async System.Threading.Tasks.Task PlayWithAwait(Sequence sequence)
+{
+    await gameObject.Move(Vector3.one, 1f);
+    await sequence;
+}
 ```
 
 ## Workflow

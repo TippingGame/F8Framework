@@ -20,6 +20,9 @@ Method 1: Download files directly and import to Unity
 Method 2: Unity → Menu Bar → Window → Package Manager → "+" → Add Package from git URL → Enter: https://github.com/TippingGame/F8Framework.git
 
 ### Instructions for use
+
+The default launcher and `FF8.Input` select `InputSystemHelper` when only the new Input System is enabled. Legacy and Both modes keep `DefaultInputHelper` for virtual devices. In Both mode, call `UseInputSystem` explicitly for Input Actions.
+
 1. Use Unity `KeyCode`
    * Example: `FF8.Input.GetKeyDown(KeyCode.M)`
    * Key combinations are also supported, for example: `FF8.Input.GetKeyDown(KeyCode.LeftControl, KeyCode.LeftAlt, KeyCode.M)`

@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 UI Authoring"
+  short_description: "Create view scripts and prepare UI sprites in Unity"
+  default_prompt: "Use $f8-editor-ui-workflow to create view scripts and prepare UI sprites in Unity."

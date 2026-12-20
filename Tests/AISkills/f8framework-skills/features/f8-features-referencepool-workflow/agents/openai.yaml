@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Reference Pools"
+  short_description: "Acquire reusable objects and test their cleanup"
+  default_prompt: "Use $f8-features-referencepool-workflow to acquire reusable objects and test their cleanup."

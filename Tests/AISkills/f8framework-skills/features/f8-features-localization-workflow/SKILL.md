@@ -57,12 +57,10 @@ string text1 = FF8.Local.GetTextFromIdLanguage("test", "English");
 var languages = FF8.Local.LanguageList;
 string current = FF8.Local.CurrentLanguageName;
 
-// Reload translation table
-FF8.Local.Load();
-
-// Refresh all localization components
-FF8.Local.InjectAll();
+// ChangeLanguage already calls InjectAll().
 ```
+
+In the launcher coroutine, first `yield return F8DataManager.Instance.LoadLocalizedStringsIEnumerator();` and then pass `F8DataManager.Instance.GetLocalizedStrings()` to `ModuleCenter.CreateModule<Localization>(...)`. The module calls `Load(IDictionary)` during initialization. It returns early when translations already exist. To verify an edited sheet, regenerate the table and restart Play Mode. Check that the language list is populated before switching.
 
 ## Excel setup
 
@@ -78,11 +76,10 @@ FF8.Local.InjectAll();
 1. Create `Localization.xlsx` with `LocalizedStrings` sheet.
 2. Add localization components to UI elements (Text, Image, etc.).
 3. Set ID references on components to match Excel IDs.
-4. Call `FF8.Local.ChangeLanguage()` to switch languages.
+4. Pass a name from `FF8.Local.LanguageList` to `ChangeLanguage`.
 5. Use **F6** shortcut for quick switching in Editor.
 6. For runtime content, use `GetTextFromId()` for text retrieval.
-7. Call `InjectAll()` to refresh all components after language change (if not using components).
-8. Use **F6** in Editor for real-time language preview.
+7. Refresh manually assigned text by querying the new translation after switching.
 
 ## Common error handling
 

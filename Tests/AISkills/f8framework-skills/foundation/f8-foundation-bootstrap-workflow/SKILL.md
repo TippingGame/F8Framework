@@ -17,15 +17,15 @@ description: Use when onboarding F8Framework, initializing first-run setup, or e
 ## Path resolution
 
 1. Prefer project source at Assets/F8Framework.
-2. If F8Framework is installed as a package, use Packages/F8Framework.
+2. If F8Framework is installed as a package, use Packages/com.tippinggame.f8framework.
 3. Keep all follow-up routing consistent with the same root (Assets or Packages).
 
 ## Sources of truth
 
-- Assets/F8Framework/README.md or Packages/F8Framework/README.md
-- Assets/F8Framework/Launcher/GameLauncher.cs or Packages/F8Framework/Launcher/GameLauncher.cs
-- Assets/F8Framework/Launcher/FF8.cs or Packages/F8Framework/Launcher/FF8.cs
-- Assets/F8Framework/Tests or Packages/F8Framework/Tests
+- Assets/F8Framework/README.md or Packages/com.tippinggame.f8framework/README.md
+- Assets/F8Framework/Launcher/GameLauncher.cs or Packages/com.tippinggame.f8framework/Launcher/GameLauncher.cs
+- Assets/F8Framework/Launcher/FF8.cs or Packages/com.tippinggame.f8framework/Launcher/FF8.cs
+- Assets/F8Framework/Tests or Packages/com.tippinggame.f8framework/Tests
 
 ## Key classes and interfaces
 
@@ -35,7 +35,7 @@ description: Use when onboarding F8Framework, initializing first-run setup, or e
 | `FF8` | Static module alias hub with lazy initialization. Each property auto-creates its module via `ModuleCenter.CreateModule<T>()` if not yet assigned. |
 | `ModuleCenter` | Core module lifecycle manager. Handles Initialize, CreateModule, Update, LateUpdate, FixedUpdate for all modules. |
 | `MessageManager` | Global message/event dispatcher. Accessed via `FF8.Message`. |
-| `InputManager` | Input device management. Requires `DefaultInputHelper` as creation parameter. |
+| `InputManager` | Input device management. Pass an `IInputHelper` matching Active Input Handling. |
 | `StorageManager` | Local data persistence (PlayerPrefs-based with optional AES encryption). |
 | `TimerManager` | Timer and FrameTimer management. Depends on `MessageManager`. |
 | `ProcedureManager` | Game flow/procedure node management. |
@@ -54,7 +54,9 @@ description: Use when onboarding F8Framework, initializing first-run setup, or e
 | `F8LogWriter` | File-based log writer. Accessed via `FF8.LogWriter`. |
 | `HotUpdateManager` | Hot update version management. Depends on Asset and Download. |
 
-## GameLauncher.cs — full reference
+## GameLauncher.cs — startup example
+
+Use one launcher per game. The bundled launcher and lazy getter share an internal factory. A custom launcher outside the framework assembly can use the equivalent public API below. Avoid mounting two launchers or defining a second class with the same full name.
 
 ```csharp
 using System.Collections;
@@ -64,7 +66,7 @@ using UnityEngine;
 
 namespace F8Framework.Launcher
 {
-    public class GameLauncher : MonoBehaviour
+    public class CustomGameLauncher : MonoBehaviour
     {
         // 使用协程 IEnumerator Start()，支持异步加载
         IEnumerator Start()
@@ -77,7 +79,11 @@ namespace F8Framework.Launcher
 
             // 3. 按顺序创建核心模块（顺序影响依赖关系）
             FF8.Message = ModuleCenter.CreateModule<MessageManager>();
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            FF8.Input = ModuleCenter.CreateModule<InputManager>(new InputSystemHelper());
+#else
             FF8.Input = ModuleCenter.CreateModule<InputManager>(new DefaultInputHelper());
+#endif
             FF8.Storage = ModuleCenter.CreateModule<StorageManager>();
             FF8.Timer = ModuleCenter.CreateModule<TimerManager>();
             FF8.Procedure = ModuleCenter.CreateModule<ProcedureManager>();
@@ -144,6 +150,8 @@ FF8 是一个静态类，每个模块属性都有懒加载机制：
 ```csharp
 public static class FF8
 {
+    private static MessageManager _message;
+
     // 每个属性同时支持 get（懒创建）和 set（手动赋值）
     public static MessageManager Message
     {
@@ -153,11 +161,7 @@ public static class FF8
                 _message = ModuleCenter.CreateModule<MessageManager>();
             return _message;
         }
-        set
-        {
-            if (_message == null)
-                _message = value;
-        }
+        set => _message = value;
     }
     // ... 其他模块同此模式
 }
@@ -168,7 +172,7 @@ public static class FF8
 - 如果未通过 `GameLauncher` 初始化，首次 `get` 会自动创建模块（懒加载）
 - `GameObjectPool` 的 `set` 和 `get` 都以 `GameObjectPool` 自身作为唯一对象池入口
 - `Localization` 的 `get` 会自动调用 `F8DataManager.Instance.GetLocalizedStrings()` 获取翻译数据
-- `InputManager` 的 `get` 会自动传入 `new DefaultInputHelper()` 作为参数
+- `InputManager` 的 `get` 在仅启用新版输入时使用 `InputSystemHelper`，旧版与 Both 模式使用 `DefaultInputHelper`
 
 ## Module dependency chain (creation order matters)
 
@@ -178,7 +182,7 @@ ModuleCenter.Initialize(this)  ← 必须最先
 HotUpdateManager               ← 可选，建议最先
     ↓
 MessageManager                  ← 全局消息（被 Input, Timer, SDK 依赖）
-InputManager(DefaultInputHelper)← 依赖 Message
+InputManager(IInputHelper)      ← 依赖 Message
 StorageManager
 TimerManager                    ← 依赖 Message
 ProcedureManager
@@ -244,7 +248,7 @@ F8LogWriter
 
 | Error | Handling |
 |-------|----------|
-| README or Launcher path not found under Assets | Switch to Packages/F8Framework and continue. |
+| README or Launcher path not found under Assets | Switch to Packages/com.tippinggame.f8framework and continue. |
 | User mixes editor setup and runtime implementation | Split into two phases: editor first, then features/tools. |
 | Startup is skipped and feature APIs fail at runtime | Require bootstrap checklist completion before feature debugging. |
 | User asks for build execution during onboarding | Finish foundation mapping first, then hand off to build skill. |

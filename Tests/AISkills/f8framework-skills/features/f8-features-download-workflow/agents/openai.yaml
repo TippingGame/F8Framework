@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Downloads"
+  short_description: "Download files and verify retries, progress and results"
+  default_prompt: "Use $f8-features-download-workflow to download files and verify retries, progress and results."

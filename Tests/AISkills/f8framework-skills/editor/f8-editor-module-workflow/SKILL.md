@@ -33,10 +33,12 @@ description: Use when working with Module editor tools — right-click context m
 ## Workflow
 
 1. Right-click on a project folder.
-2. Select **F8 Module Center** → desired module type.
+2. Select `Assets/（F8模块中心功能）` and choose the desired template.
 3. Name the generated script file.
 4. Implement the generated lifecycle or state methods.
-5. Register with ModuleCenter in GameLauncher.
+5. For Module and ModuleMono use `ModuleCenter.CreateModule<T>()` after initialization. Keep the refresh attributes for the update loops you need. StaticModule and ActivityModule have their own registries. Static subclasses are discovered at first initialization. Access an activity through its generated `Instance` before `ActivityModule.EnterGameAllModules()`. Pair each registry's enter and quit calls, and implement the activity conditions because the template returns false.
+
+For unattended generation load `Editor/Module/{Module,ModuleMono,StaticModule,ActivityModule}Template.cs.txt` as TextAssets under the framework root. Expand `#SCRIPTNAME#`, `#ROOTNAMESPACEBEGIN#`, `#ROOTNAMESPACEEND#` and `#NOTRIM#`. Validate the type name and target path, check for collisions, and compile the expanded source. Avoid interactive script naming during batch runs.
 
 ## Output checklist
 

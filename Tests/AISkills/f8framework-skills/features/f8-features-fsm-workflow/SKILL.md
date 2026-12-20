@@ -17,7 +17,7 @@ description: Use when implementing or troubleshooting FSM feature workflows — 
 ## Path resolution
 
 1. Prefer project source at Assets/F8Framework.
-2. If F8Framework is installed as a package, use Packages/F8Framework.
+2. If F8Framework is installed as a package, use Packages/com.tippinggame.f8framework.
 3. For usage docs, read: Assets/F8Framework/Tests/FSM/README.md
 
 ## Sources of truth
@@ -38,78 +38,67 @@ description: Use when implementing or troubleshooting FSM feature workflows — 
 
 ## API quick reference
 
-### Create FSM
-```csharp
-var enterState = new EnterRangeState();
-var exitState = new ExitRangeState();
-var enterSwitch = new EnterSwitch();
-var exitSwitch = new ExitSwitch();
-exitState.AddSwitch(exitSwitch, typeof(EnterRangeState));
-enterState.AddSwitch(enterSwitch, typeof(ExitRangeState));
+### Complete switch and blackboard example
 
-IFSM<Transform> fsm = FF8.FSM.CreateFSM<Transform>(
-    "FSMName", owner, "GroupName", new Blackboard(), exitState, enterState);
-fsm.DefaultState = exitState;
-fsm.ChangeToDefaultState();
-```
+Create this object after the launcher initializes FSMManager, call `Signal()`, then check `IsReady` after the next module update. `Reset()` re-enters the default state immediately. Dispose before module teardown.
 
-### Change state
 ```csharp
-fsm.ChangeState<ExitRangeState>();
-```
+using System;
+using F8Framework.Core;
+using F8Framework.Launcher;
 
-### Blackboard
-```csharp
-fsm.Blackboard.SetValue<float>("health", 100f);
-fsm.Blackboard.GetValue<float>("health");
-fsm.Blackboard.HasValue("health");
-fsm.Blackboard.RemoveValue("health");
-fsm.Blackboard.Clear();
-// Subscribe to value changes
-fsm.Blackboard.RegisterValueChanged<Vector2>(OnValueChanged);
-fsm.Blackboard.RegisterValueRemoved(OnValueRemoved);
-fsm.Blackboard.UnregisterValueChanged<Vector2>(OnValueChanged);
-fsm.Blackboard.UnregisterValueRemoved(OnValueRemoved);
-```
-
-### FSM management
-```csharp
-FF8.FSM.GetFSM<Transform>("FSMName");
-FF8.FSM.HasFSM<Transform>("FSMName");
-FF8.FSM.SetFSMGroup<Transform>("FSMName", "GroupName");
-FF8.FSM.GetAllFSMs();
-FF8.FSM.HasFSMGroup("GroupName");
-FF8.FSM.PeekFSMGroup("GroupName", out var group);
-FF8.FSM.RemoveFSMGroup("GroupName");
-FF8.FSM.DestoryFSM<Transform>("FSMName");
-FF8.FSM.DestoryAllFSM();
-```
-
-### State class template
-```csharp
-public class MyState : FSMState<Transform>
+public sealed class Readiness : IDisposable
 {
-    public override void OnInitialization(IFSM<Transform> fsm) { }
-    public override void OnStateEnter(IFSM<Transform> fsm) { }
-    public override void OnStateUpdate(IFSM<Transform> fsm) { }
-    public override void OnStateLateUpdate(IFSM<Transform> fsm) { }
-    public override void OnStateFixedUpdate(IFSM<Transform> fsm) { }
-    public override void OnStateExit(IFSM<Transform> fsm) { }
-    public override void OnTermination(IFSM<Transform> fsm) { }
-}
-```
+    private readonly string id = "Readiness." + Guid.NewGuid().ToString("N");
+    private IFSM<Readiness> machine;
 
-### Switch class template
-```csharp
-public class MySwitch : FSMSwitch<Transform>
-{
-    public override bool SwitchFunction(IFSM<Transform> fsm)
+    public Readiness()
     {
-        // Return true to trigger transition
-        return someCondition;
+        var waiting = new Waiting();
+        waiting.AddSwitch(new Signaled(), typeof(Ready));
+        machine = FF8.FSM.CreateFSM(id, this, "Loading", new Blackboard(), waiting, new Ready());
+        machine.DefaultState = waiting;
+        machine.ChangeToDefaultState();
+    }
+
+    public bool IsReady => machine?.CurrentState is Ready;
+    public void Signal() => machine.Blackboard.SetValue("done", true);
+    public void Reset() => machine.ChangeState<Waiting>();
+
+    public void Dispose()
+    {
+        if (machine == null) return;
+        FF8.FSM.DestoryFSM<Readiness>(id);
+        machine = null;
+    }
+
+    private abstract class State : FSMState<Readiness>
+    {
+        public override void OnStateUpdate(IFSM<Readiness> fsm) { }
+        public override void OnStateLateUpdate(IFSM<Readiness> fsm) { }
+        public override void OnStateFixedUpdate(IFSM<Readiness> fsm) { }
+        public override void OnStateExit(IFSM<Readiness> fsm) { }
+    }
+    private sealed class Waiting : State
+    {
+        public override void OnStateEnter(IFSM<Readiness> fsm) => fsm.Blackboard.SetValue("done", false);
+    }
+    private sealed class Ready : State
+    {
+        public override void OnStateEnter(IFSM<Readiness> fsm) { }
+    }
+    private sealed class Signaled : FSMSwitch<Readiness>
+    {
+        public override bool SwitchFunction(IFSM<Readiness> fsm) => fsm.Blackboard.GetValue<bool>("done");
     }
 }
 ```
+
+### Additional APIs
+
+- Blackboard keys support `HasValue`, `RemoveValue` and `Clear`. Subscribe with `RegisterValueChanged<T>(Action<string,T>)` and `RegisterValueRemoved(Action<string>)`. Pair them with `UnregisterValueChanged<T>` and `UnregisterValueRemoved` when exiting.
+- Look up machines with `FF8.FSM.GetFSM<Readiness>(id)`, `HasFSM<Readiness>(id)` or `GetAllFSMs()`. A named group's members can be inspected with `PeekFSMGroup("Loading", out var group)` and moved with `SetFSMGroup<Readiness>(id, groupName)`.
+- `RemoveFSMGroup` removes an index and detaches its members. The machines continue running. Reserve `DestoryAllFSM` for global teardown.
 
 ## Workflow
 
@@ -120,6 +109,13 @@ public class MySwitch : FSMSwitch<Transform>
 5. Set default state and call `ChangeToDefaultState()`.
 6. Use Blackboard for shared data across states.
 7. Use FSM groups for managing related FSMs together.
+
+### Lifecycle checks for automation
+
+- Pass `new Blackboard()` explicitly when states read shared data. The short creation overloads leave `Blackboard` null. State classes are keyed by type, so each type can appear once per machine.
+- `ChangeState<T>()` changes synchronously. Re-entering the same state calls exit then enter again. This works for resetting an idle hint timer when each move restarts its countdown. Cancel the previous timer in `OnStateExit`.
+- Automatic switches are evaluated before the current state's update when `ModuleCenter.Update()` runs. Test delayed transitions by advancing the player loop. An immediate assertion after setting a flag can be too early.
+- On teardown call `DestoryFSM<T>(name)` once and discard your handle. Machines return to `ReferencePool` and may be reused. A stale reference can later belong to a different owner.
 
 ## Common error handling
 

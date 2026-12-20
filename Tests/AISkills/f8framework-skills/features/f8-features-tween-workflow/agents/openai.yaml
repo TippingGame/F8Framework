@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Tweens"
+  short_description: "Animate objects and cancel tweens before reuse"
+  default_prompt: "Use $f8-features-tween-workflow to animate objects and cancel tweens before reuse."

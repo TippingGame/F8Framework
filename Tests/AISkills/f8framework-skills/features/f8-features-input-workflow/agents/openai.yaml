@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Input"
+  short_description: "Configure input devices and test key polling"
+  default_prompt: "Use $f8-features-input-workflow to configure input devices and test key polling."

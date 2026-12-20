@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Component Binding"
+  short_description: "Generate bindings and verify serialized references"
+  default_prompt: "Use $f8-editor-componentbind-workflow to generate bindings and verify serialized references."

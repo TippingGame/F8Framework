@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Networking"
+  short_description: "Connect a network channel and test message delivery"
+  default_prompt: "Use $f8-features-network-workflow to connect a network channel and test message delivery."

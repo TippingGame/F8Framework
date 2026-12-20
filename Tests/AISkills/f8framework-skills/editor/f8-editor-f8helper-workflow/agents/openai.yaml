@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Editor Pipeline"
+  short_description: "Run the F8 pipeline and verify generated assets"
+  default_prompt: "Use $f8-editor-f8helper-workflow to run the F8 pipeline and verify generated assets."

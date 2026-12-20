@@ -47,7 +47,7 @@ static string GetHotfixUrl()
 #endif
 }
 
-// Required module initialization order
+// Only when bootstrapping a hot-update launcher. Skip these lines if the host already owns them.
 FF8.HotUpdate = ModuleCenter.CreateModule<HotUpdateManager>();
 FF8.Asset = ModuleCenter.CreateModule<AssetManager>();
 FF8.Download = ModuleCenter.CreateModule<DownloadManager>();
@@ -71,17 +71,25 @@ FF8.HotUpdate.StartHotUpdate(downloadInfos,
     (eventArgs) =>
     {
         long downloaded = eventArgs.TotalDownloadedLength;
-        double speed = eventArgs.DownloadInfo.DownloadedLength / eventArgs.DownloadInfo.DownloadTimeSpan.TotalSeconds;
+        double seconds = eventArgs.DownloadInfo.DownloadTimeSpan.TotalSeconds;
+        double speed = seconds > 0 ? eventArgs.DownloadInfo.DownloadedLength / seconds : 0;
         LogF8.Log($"Progress: {downloaded/(1024.0*1024.0):F2}MB/{allSize/(1024.0*1024.0):F2}MB, Speed: {speed/(1024.0*1024.0):F2}MB/s");
     });
 
-// Sub-package support
+// Optional separate flow, after hot update completion and validation
 var (packageDownloadTasks, packageAllSize) = FF8.HotUpdate.CheckPackageUpdate(GameConfig.LocalGameVersion.SubPackage);
 FF8.HotUpdate.StartPackageUpdate(packageDownloadTasks,
     () => { LogF8.Log("Success"); },
     () => { LogF8.Log("Failed"); },
     (eventArgs) => { /* same progress tracking */ });
 ```
+
+## Offline verification
+
+- `OnInit` reads the bundled `Resources/GameVersion`. `InitLocalVersion` reads or creates its persistent copy. If both `EnableHotUpdate` and `EnablePackage` are false the remote initialization routines exit without fetching metadata.
+- For a deterministic dry run capture `GameConfig.LocalGameVersion`, `RemoteGameVersion` and `RemoteAssetBundleMap`. Install new test objects for a single synchronous check and restore all references in `finally`. Use a unique temporary bundle name. `CheckHotUpdate` may remove mismatched partial files for the requested name.
+- With the same version expect no tasks. With `EnableHotUpdate = true`, a higher remote version and one new mapping with AbName, Size, MD5 and Version, assert one task, its URL and the byte count. Check that the URL points to your test server before any I/O.
+- For offline tests feed the generated URL to an isolated downloader targeting a temporary file. Calling `StartHotUpdate` can write persistent version and mapping files even with no tasks. Keep actual installation and subsequent launch validation in a dedicated test profile.
 
 ## Workflow
 
@@ -102,7 +110,7 @@ FF8.HotUpdate.StartPackageUpdate(packageDownloadTasks,
 | Module init order crash | Wrong initialization order | Must be HotUpdate → Asset → Download → Manifest |
 | Sub-package not found | Package naming wrong | Use `Package_ + identifier` folder naming |
 | Progress only shows current file | Read wrong field | Use `eventArgs.TotalDownloadedLength` for overall progress |
-| Local sandbox stale files | Previous test data | Clear sandbox directory before testing |
+| Local sandbox stale files | Previous test data | Isolate test data and remove only owned temporary files |
 
 ## Cross-module dependencies
 

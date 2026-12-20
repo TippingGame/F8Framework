@@ -31,63 +31,57 @@ description: Use when implementing or troubleshooting Timer feature workflows â€
 
 ## API quick reference
 
-### Standard Timer
+### Complete owner-scoped example
+
+Attach this script to a GameObject and call `Begin()` after timer initialization. Keep the host enabled and verify the three ticks and one completion in the log. Disable the host early to verify cancellation.
+
 ```csharp
-// Full API: owner, interval, delay, repeatCount (-1 = loop), tick, complete, ignoreTimeScale
-int id = FF8.Timer.AddTimer(this, 1f, 0f, 3,
-    () => { LogF8.Log("tick"); },
-    () => { LogF8.Log("done"); },
-    ignoreTimeScale: false);
+using F8Framework.Core;
+using F8Framework.Launcher;
+using UnityEngine;
+
+public sealed class PanelTimer : MonoBehaviour
+{
+    private TimerManager timers;
+    private int id, frameId;
+    public void Begin()
+    {
+        Cancel();
+        timers = FF8.Timer;
+        id = timers.AddTimer(this, 1f, 1f, 3,
+            () => LogF8.Log("tick"),
+            () => { id = 0; LogF8.Log("done"); },
+            ignoreTimeScale: false);
+        frameId = timers.AddTimerFrame(this, 5f, 5f, 1, null,
+            () => { frameId = 0; LogF8.Log("five frames"); });
+    }
+
+    private void OnDisable() => Cancel();
+    public void Cancel()
+    {
+        if (id != 0) timers.RemoveTimer(id);
+        if (frameId != 0) timers.RemoveTimer(frameId);
+        id = frameId = 0;
+    }
+}
 ```
 
-### Extension methods (simplified)
-```csharp
-FF8.Timer.AddTimer(1f, () => { });                   // One-shot after 1s
-FF8.Timer.AddTimer(1f, false, () => { });             // With ignoreTimeScale
-FF8.Timer.AddTimer(1f, 1, () => { }, () => { });      // With repeat and callbacks
+### Other overloads
 
-// MonoBehaviour extensions
-this.AttachTimerF8(1f, onTick, onComplete, ignoreTimeScale);
-this.DelayTimerF8(1f, () => { });            // Delay then execute
-this.IntervalTimerF8(1f, () => { });         // Repeat forever
-this.RepeatTimerF8(1f, 5, () => { });        // Repeat N times
-this.UntilTimerF8(1f, () => true, () => { }); // Repeat until condition
-```
-
-### Frame Timer
-```csharp
-// Frame-based timer: every N frames
-int id = FF8.Timer.AddTimerFrame(this, 1f, 0f, -1,
-    () => { LogF8.Log("tick"); },
-    () => { LogF8.Log("done"); },
-    ignoreTimeScale: false);
-
-FF8.Timer.AddTimerFrame(1f, () => { });
-FF8.Timer.AddTimerFrame(1f, false, () => { });
-FF8.Timer.AddTimerFrame(1f, 1, () => { }, () => { });
-```
-
-### Timer control
-```csharp
-FF8.Timer.RemoveTimer(id);     // Stop specific timer
-FF8.Timer.Pause();              // Pause all (or by id)
-FF8.Timer.Resume();             // Resume all (or by id)
-FF8.Timer.Restart();            // Restart all (or by id)
-```
-
-### Application focus
-```csharp
-FF8.Timer.AddListenerApplicationFocus(); // Auto pause/resume on focus change
-```
-
-### Server time sync
-```csharp
-FF8.Timer.SetServerTime(1702573904000);  // Sync with server (ms)
-long serverTime = FF8.Timer.GetServerTime();
-float gameTime = FF8.Timer.GetTime();    // Total game time
-```
+- For an unscaled one-shot use `FF8.Timer.AddTimer(this, 1f, onComplete, ignoreTimeScale: true)`. For a frame delay use `FF8.Timer.AddTimerFrame(this, 5f, onComplete)`.
+- The extension `this.AttachTimerF8(1f, onComplete: onComplete, onUpdate: onTick, ignoreTimeScale: true)` invokes the tick before completion. Other MonoBehaviour helpers include `DelayTimerF8`, `IntervalTimerF8`, `RepeatTimerF8` and `UntilTimerF8`.
+- `Pause(id)`, `Resume(id)` and `Restart(id)` operate on one timer. Omitting the ID or passing zero affects every timer. `RemoveTimer(id)` marks an entry for later removal.
+- Call `FF8.Timer.AddListenerApplicationFocus()` once after MessageManager initialization when all timers should stop on focus loss.
+- Pass UTC Unix milliseconds to `SetServerTime(long)` before using `GetServerTime()`. `GetTime()` returns a long in wall-clock milliseconds since initialization, independent of time scale.
 
 ## Workflow
+
+Check both `Runtime/Timer/TimerManager.cs` and `Runtime/Extensions/F8Exts/F8TimerExts.cs` before choosing a positional overload.
+
+- `AddTimer(owner, 12f, onComplete)` fires once after 12 scaled seconds. Keep the returned ID and call `RemoveTimer(id)` when leaving the state, including when the owner survives or is pooled.
+- In the full overload, `delay` controls the first tick. Zero schedules it on the first update, even when scaled delta time is zero. The example above ticks at 1, 2 and 3 seconds. A long frame can deliver several ticks.
+- The second argument of `AddTimer(duration, bool, callback)` is `isLoop`. In `AttachTimerF8`, the completion callback precedes the update callback and the first boolean also selects looping. Use named arguments.
+- Infinite timers call their tick callback. `RemoveTimer` cancels without running the completion callback, including when the `UntilTimerF8` condition becomes true. Perform essential cleanup explicitly.
 
 1. Choose timer type: time-based (`AddTimer`) or frame-based (`AddTimerFrame`).
 2. Use extension methods for common patterns (delay, interval, repeat, until).

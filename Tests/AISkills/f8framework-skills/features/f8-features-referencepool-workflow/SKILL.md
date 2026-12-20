@@ -33,28 +33,29 @@ description: Use when implementing or troubleshooting ReferencePool feature work
 ## API quick reference
 
 ```csharp
-// Implement IReference
-public class AssetInfo : IReference
+using F8Framework.Core;
+
+public sealed class AssetInfo : IReference
 {
     public string Path;
-    public void Clear()
+    public void Clear() => Path = null;
+    public static int Inspect(string path)
     {
-        Path = null; // Reset state for reuse
+        var info = ReferencePool.Acquire<AssetInfo>();
+        try
+        {
+            info.Path = path;
+            return info.Path.Length;
+        }
+        finally
+        {
+            ReferencePool.Release(info);
+        }
     }
 }
-
-// Pre-populate pool
-ReferencePool.Add<AssetInfo>(50);
-
-// Acquire from pool (creates if empty)
-AssetInfo info = ReferencePool.Acquire<AssetInfo>();
-
-// Release back to pool (calls Clear() automatically)
-ReferencePool.Release(info);
-
-// Remove all pooled instances of type
-ReferencePool.RemoveAll(typeof(AssetInfo));
 ```
+
+Use `ReferencePool.Add<AssetInfo>(50)` for optional warm-up. Verify the return count even when `Inspect(null)` throws. To trim unused instances, call `ReferencePool.RemoveAll<AssetInfo>()` when the feature shuts down.
 
 ## Workflow
 
@@ -63,7 +64,11 @@ ReferencePool.RemoveAll(typeof(AssetInfo));
 3. Optionally pre-populate with `Add<T>(count)`.
 4. Use `Acquire<T>()` instead of `new T()`.
 5. Use `Release(obj)` instead of letting GC collect.
-6. Clean up with `RemoveAll()` when pool is no longer needed.
+6. Use `RemoveAll<T>()` if idle references need to be trimmed.
+
+For generic acquisition use a concrete reference type with a public parameterless constructor. Never retain the released instance in animation callbacks, saves or message payloads. Reuse temporary scan buffers and copy presentation snapshots before releasing. Keep `Clear()` free of exceptions. A failed reset prevents the reference from being returned.
+
+Test two consecutive acquisitions of the same type. Verify fresh fields and compare `UsingReferenceCount` in `ReferencePool.GetAllReferencePoolInfos()` before and after the operation. `RemoveAll<T>()` trims idle objects only. It cannot reclaim an outstanding lease.
 
 ## Common error handling
 

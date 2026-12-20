@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 PlayModePlus"
+  short_description: "Check scene selection and Play Mode toolbar controls"
+  default_prompt: "Use $f8-editor-playmodeplus-workflow to check scene selection and Play Mode toolbar controls."

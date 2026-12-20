@@ -29,11 +29,12 @@ description: Use when working with Event editor tools — event system monitor w
 
 ## Workflow
 
-1. Open Event System Monitor from the F8Framework menu.
+1. Start Play Mode with `MessageManager` initialized. Toggle `开发工具/事件系统监视器`. The window has no live event list in Edit Mode.
 2. View all active event listener registrations.
 3. Identify event IDs and which objects are listening.
 4. Debug event dispatch issues by verifying listener presence.
-5. Detect potential memory leaks from unremoved listeners.
+5. Detect potential memory leaks from unremoved listeners. Filter by numeric ID or callback text. `仅有效` tests whether an event has any callable listener, so inspect individual handles too. Toggle the panel twice and compare listener counts.
+6. The toolbar action `清空所有` clears the live manager, including framework listeners. For diagnostics use refresh and filters, then fix the registration lifecycle in code. For a windowless test check `ShouldDisplayEvent` with one valid handle, one invalid handle and a search query. This verifies filtering only. Verify actual delivery in Play Mode.
 
 ## Output checklist
 

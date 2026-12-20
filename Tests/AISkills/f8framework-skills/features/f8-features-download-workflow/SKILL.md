@@ -17,7 +17,7 @@ description: Use when implementing or troubleshooting Download feature workflows
 ## Path resolution
 
 1. Prefer project source at Assets/F8Framework.
-2. If F8Framework is installed as a package, use Packages/F8Framework.
+2. If F8Framework is installed as a package, use Packages/com.tippinggame.f8framework.
 3. For usage docs, read: Assets/F8Framework/Tests/Download/README.md
 
 ## Sources of truth
@@ -40,9 +40,11 @@ description: Use when implementing or troubleshooting Download feature workflows
 ## API quick reference
 
 ```csharp
-// Create a downloader instance
+// Import F8Framework.Core, F8Framework.Launcher and System.IO.
+// Create once per owner and retain for later batches. Supply url and targetPath.
 Downloader downloader = FF8.Download.CreateDownloader("Download", new Downloader());
-downloader.DownloadTimeout = 30;  // Timeout in seconds (default: no timeout)
+if (downloader == null) throw new System.InvalidOperationException("Duplicate downloader");
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPath)));
 
 // Set callbacks
 downloader.OnDownloadStart += (DownloadStartEventArgs e) => { };
@@ -52,40 +54,36 @@ downloader.OnDownloadOverallProgress += (DonwloadUpdateEventArgs e) =>
 {
     float progress = (float)e.CurrentDownloadTaskIndex / e.DownloadTaskCount * 100f;
     long downloadedBytes = e.TotalDownloadedLength;
-    double speed = e.DownloadInfo.DownloadedLength / e.DownloadInfo.DownloadTimeSpan.TotalSeconds;
+    double seconds = e.DownloadInfo.DownloadTimeSpan.TotalSeconds;
+    double speed = seconds > 0 ? e.DownloadInfo.DownloadedLength / seconds : 0;
     double downloadedMB = downloadedBytes / (1024.0 * 1024.0);
     double speedMB = speed / (1024.0 * 1024.0);
     LogF8.Log($"Progress: {progress:F1}%, {downloadedMB:F2}MB, Speed: {speedMB:F2}MB/s");
 };
-downloader.OnAllDownloadTaskCompleted += (DownloadTasksCompletedEventArgs e) => { };
+downloader.OnAllDownloadTaskCompleted += e =>
+{
+    // Copy results in the callback. Event arguments are released immediately after it returns.
+    LogF8.Log($"Downloaded {e.SuccessedInfos.Length} / {e.DownloadTaskCount}, failed {e.FailedInfos.Length}");
+};
 
-// Add download tasks
-FileInfo file = new FileInfo(Application.persistentDataPath + "/file.png");
-long fileSizeInBytes = file.Length;
-downloader.AddDownload(url, Application.persistentDataPath + "/file.png", fileSizeInBytes, true);
-
-// Start downloading
+// For a fresh download there is no existing file to measure.
+downloader.AddDownload(url, targetPath);
 downloader.LaunchDownload();
-
-// Cancel download
-downloader.CancelDownload();
-
-// Get remote file size
-FF8.Download.GetUrlFilesSizeAsync(url, (long size) => LogF8.Log(size));
+// Only on a later cancellation request, call downloader.CancelDownload().
 ```
 
 ## Workflow
 
 1. Create a downloader with `FF8.Download.CreateDownloader()`.
-2. Configure timeout if needed.
+2. `DownloadTimeout` in seconds uses a static backing field. Set it centrally or restore the prior value after isolated tests. Launcher initialization is required for the download coroutine.
 3. Register all callbacks before adding tasks.
-4. If you need resume support, read the local file size and pass it as `downloadByteOffset`, with `downloadAppend = true`.
+4. Resume only when metadata matches a partial local file and the server supports Range. Use `long offset = File.Exists(targetPath) ? new FileInfo(targetPath).Length : 0L;` then `downloader.AddDownload(url, targetPath, offset, offset > 0);` instead of the fresh-download line.
 5. Add download items with source URL and local save path.
 6. Call `LaunchDownload()` to begin.
 7. Monitor progress via `OnDownloadOverallProgress`; use `e.TotalDownloadedLength` for accumulated bytes and `e.DownloadInfo.DownloadedLength` for the current file.
 8. Handle success/failure per file.
-9. Use `GetUrlFilesSizeAsync()` only when you need to query remote file size separately.
-10. Cancel with `CancelDownload()` if needed.
+9. Use `FF8.Download.GetUriFileSizeAsync(url, callback)` for one resource. `GetUrlFilesSizeAsync` handles a directory listing and the default directory parser can block.
+10. Check success and failure counts, actual bytes and expected contents before marking the batch complete. `Release()` clears callbacks and counters but leaves the downloader registered. Reuse its instance and bind callbacks again.
 
 ## Common error handling
 

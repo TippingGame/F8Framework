@@ -41,6 +41,8 @@ public class #SCRIPTNAME# : BaseItem
     // 自定义打开界面动画
     protected override void OnPlayViewTween()
     {
+        base.OnPlayViewTween();
+        // 自定义动画时，用下方示例替换上面的基类调用，避免重复触发 OnViewOpen。
         // transform.ScaleTween(Vector3.one, 0.1f).SetOnComplete(OnViewOpen);
     }
     

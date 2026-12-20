@@ -18,7 +18,7 @@ description: Use when implementing or troubleshooting ExcelTool feature workflow
 ## Path resolution
 
 1. Prefer project source at Assets/F8Framework.
-2. If F8Framework is installed as a package, use Packages/F8Framework.
+2. If F8Framework is installed as a package, use Packages/com.tippinggame.f8framework.
 3. For usage docs, read: Assets/F8Framework/Tests/ExcelTool/README.md
 
 ## Sources of truth

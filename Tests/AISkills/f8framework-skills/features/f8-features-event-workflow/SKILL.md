@@ -1,6 +1,6 @@
 ---
 name: f8-features-event-workflow
-description: Use when implementing or troubleshooting Event feature workflows â€” message dispatching, event listening, EventDispatcher auto-cleanup, and strongly typed zero-GC event parameters (0-7 args, no object[] compatibility path) in F8Framework.
+description: Use for F8Framework event dispatch, listener lifecycle, EventDispatcher and strongly typed event parameters with zero through seven arguments.
 ---
 
 # Event Feature Workflow
@@ -18,7 +18,7 @@ description: Use when implementing or troubleshooting Event feature workflows â€
 ## Path resolution
 
 1. Prefer project source at Assets/F8Framework.
-2. If F8Framework is installed as a package, use Packages/F8Framework.
+2. If F8Framework is installed as a package, use Packages/com.tippinggame.f8framework.
 3. For usage docs, read: Assets/F8Framework/Tests/Event/README.md
 
 ## Sources of truth
@@ -32,99 +32,75 @@ description: Use when implementing or troubleshooting Event feature workflows â€
 | Class | Role |
 |-------|------|
 | `MessageManager` | Core module. Access via `FF8.Message`. Global event bus. |
-| `EventDispatcher` | Mixin base class for auto-cleanup event listeners. Used by BaseView. |
+| `EventDispatcher` | Subscription tracker owned by BaseView or ordinary game objects. |
 
 ## API quick reference
 
-### Define events
+### Listener lifecycle
+
+Check the project's event registry before choosing IDs. F8 reserves 10000 through 10013 for application and SDK events. Each ID has one signature across all enum types and raw integer listeners. Define a separate int-backed enum for game events.
+
 ```csharp
-public enum MessageEvent
+using F8Framework.Core;
+using F8Framework.Launcher;
+
+public enum JourneyEvent
 {
-    Empty = 10000,
-    ApplicationFocus = 10001,
-    NotApplicationFocus = 10002,
-    ApplicationQuit = 10003,
+    Loot = 81001,
+    Ready = 81002
+}
+
+// Register after the launcher initializes FF8.Message. Pair Start and Stop once per session.
+public sealed class LootCounter
+{
+    public int Total { get; private set; }
+    public void Start()
+    {
+        FF8.Message.AddEventListener<JourneyEvent, int, string>(JourneyEvent.Loot, OnLoot, this);
+    }
+    public void Award()
+    {
+        FF8.Message.DispatchEvent(JourneyEvent.Loot, 3, "gold");
+    }
+    public void Stop()
+    {
+        FF8.Message.RemoveEventListener<JourneyEvent, int, string>(JourneyEvent.Loot, OnLoot, this);
+    }
+    private void OnLoot(int count, string item)
+    {
+        if (item == "gold") Total += count;
+    }
+}
+
+// BaseView derives from ComponentBind and owns an EventDispatcher.
+// The view's convenience methods take enums. Use EventDispatcher directly for integer IDs.
+public sealed class LootPanel : BaseView
+{
+    protected override void OnAdded(int uiId, object[] args = null)
+    {
+        AddEventListener<JourneyEvent, int, string>(JourneyEvent.Loot, OnLoot);
+    }
+    private void OnLoot(int count, string item)
+    {
+        LogF8.Log(item + " +" + count);
+    }
 }
 ```
 
-### Global event listening (via FF8.Message)
-```csharp
-// Add listener (supports int and enum, pass 'this' for auto-cleanup)
-FF8.Message.AddEventListener(MessageEvent.ApplicationFocus, OnEvent, this);
-FF8.Message.AddEventListener<int, string>(10002, OnEventNoGC, this);
-FF8.Message.AddEventListener<MessageEvent, int, string>(MessageEvent.ApplicationFocus, OnEventNoGC, this);
-FF8.Message.AddEventListener<int, string, bool, float, long, byte, char>(10004, OnEventT7, this);
+After initialization create one counter, call `Start()` then `Award()`, and expect a total of 3. Call `Stop()`, award again, and expect the same total. The view's dispatcher is cleared before `OnBeforeRemove()`. An independently owned `EventDispatcher` needs an explicit `Clear()`.
 
-// Dispatch event (without/with parameters)
-FF8.Message.DispatchEvent(MessageEvent.ApplicationFocus);
-FF8.Message.DispatchEvent(10002, 123, "data");
-FF8.Message.DispatchEvent(MessageEvent.ApplicationFocus, 123, "data");
-FF8.Message.DispatchEvent(10004, 123, "data", true, 1.5f, 999L, (byte)7, 'F');
+### Typed payloads and allocation limits
 
-// Async frame-sliced dispatch (executes 1 listener per frame)
-FF8.Message.DispatchEventAsync(MessageEvent.ApplicationFocus);
-FF8.Message.DispatchEventAsync(10002, 123, "data");
-FF8.Message.DispatchEventAsync(MessageEvent.ApplicationFocus, 123, "data");
-FF8.Message.DispatchEventAsync(10004, 123, "data", true, 1.5f, 999L, (byte)7, 'F');
-
-// Remove listener
-FF8.Message.RemoveEventListener(MessageEvent.ApplicationFocus, OnEvent, this);
-FF8.Message.RemoveEventListener<int, string>(10002, OnEventNoGC, this);
-FF8.Message.RemoveEventListener<MessageEvent, int, string>(MessageEvent.ApplicationFocus, OnEventNoGC, this);
-FF8.Message.RemoveEventListener<int, string, bool, float, long, byte, char>(10004, OnEventT7, this);
-
-// Callback signatures
-void OnEvent() { }
-void OnEventNoGC(int id, string name) { }
-void OnEventT7(int id, string name, bool active, float speed, long score, byte level, char rank) { }
-```
-
-### EventDispatcher pattern (auto-cleanup)
-```csharp
-// In classes inheriting EventDispatcher (e.g., BaseView):
-AddEventListener(MessageEvent.ApplicationFocus, OnEvent);
-AddEventListener<int, string>(10002, OnEventNoGC);
-AddEventListener<int, string, bool, float, long, byte, char>(10004, OnEventT7);
-DispatchEvent(MessageEvent.ApplicationFocus);
-DispatchEvent(10002, 123, "data");
-DispatchEvent(10004, 123, "data", true, 1.5f, 999L, (byte)7, 'F');
-DispatchEventAsync(MessageEvent.ApplicationFocus);
-DispatchEventAsync(10002, 123, "data");
-DispatchEventAsync(10004, 123, "data", true, 1.5f, 999L, (byte)7, 'F');
-RemoveEventListener(MessageEvent.ApplicationFocus, OnEvent);
-RemoveEventListener<int, string>(10002, OnEventNoGC);
-RemoveEventListener<int, string, bool, float, long, byte, char>(10004, OnEventT7);
-// All listeners auto-cleaned on Clear()
-```
-
-### Zero-GC recommendation
-```csharp
-// Use the fixed-parameter overload matching the event payload size.
-FF8.Message.AddEventListener<int>(10010, OnHpChanged, this);
-FF8.Message.DispatchEvent(10010, 99);
-FF8.Message.DispatchEventAsync(10010, 99);
-
-FF8.Message.AddEventListener<int, int>(10011, OnDamage, this);
-FF8.Message.DispatchEvent(10011, 12, 3);
-FF8.Message.DispatchEventAsync(10011, 12, 3);
-
-FF8.Message.AddEventListener<int, int, int, int, int, int, int>(10012, OnCombo, this);
-FF8.Message.DispatchEvent(10012, 1, 2, 3, 4, 5, 6, 7);
-FF8.Message.DispatchEventAsync(10012, 1, 2, 3, 4, 5, 6, 7);
-
-void OnHpChanged(int hp) { }
-void OnDamage(int damage, int criticalType) { }
-void OnCombo(int a, int b, int c, int d, int e, int f, int g) { }
-```
+Use `FF8.Message.DispatchEventAsync(JourneyEvent.Loot, 3, "gold")` to spread delivery. For raw integer IDs the equivalent registration is `FF8.Message.AddEventListener<int, string>(81001, OnLoot, this)`. Register only one version per callback. The fixed-arity overloads avoid an object array for parameters. Dispatch still allocates a target queue and async dispatch can capture arguments. Profile the complete path before promising zero allocations.
 
 ## Workflow
 
-1. Define event IDs as enum (start from 10000 to avoid framework conflicts).
-2. Choose pattern: global `FF8.Message` or `EventDispatcher` mixin.
+1. Reserve a separate project range outside the IDs listed in Runtime/Event/MessageEvent.cs.
+2. Choose pattern: global `FF8.Message` or `EventDispatcher` tracker.
 3. For UI/entity classes, prefer `EventDispatcher` for automatic cleanup.
 4. Use the strongly typed overload matching the event payload size; the event module now supports 0~7 fixed parameters.
-5. If you need to spread callback cost across frames, use `DispatchEventAsync(...)`; the current implementation executes 1 listener per frame.
-6. Always pass `this` as the last parameter to `AddEventListener` for lifecycle binding.
+5. To spread callback cost, use `DispatchEventAsync(...)`. One queued listener runs per coroutine step. An idle queue starts immediately and can invoke the first callback inline.
+6. Supply a live owner as the last parameter to `AddEventListener`. Use exactly the same ID, callback, payload types and owner when removing it. A destroyed Unity handle skips dispatch, but the subscription can remain in the list. Explicitly remove listeners at teardown, particularly for pooled panels and ordinary C# objects. Reserve `RemoveEventListener(id)` for clearing **all** subscribers to an ID.
 7. The framework has built-in dead-loop prevention.
 8. Use the Event System Monitor editor window to debug active listeners.
 
@@ -134,12 +110,12 @@ void OnCombo(int a, int b, int c, int d, int e, int f, int g) { }
 |-------|-------|----------|
 | Event not received | Listener added after dispatch | Ensure listener registration before dispatch |
 | Dead loop warning | Event A dispatches Event B which dispatches Event A | Break the cycle, use intermediate state |
-| Memory leak | Listeners not removed on destroy | Use EventDispatcher or pass `this` for auto-cleanup |
+| Memory leak | Listeners still referenced | Pair registration with removal, or call the owning EventDispatcher's cleanup. Test opening and closing twice. |
 | Wrong callback signature | Params mismatch | Match the overload exactly: `void()`, `void(T1)`, `void(T1,T2)` ... `void(T1,T2,T3,T4,T5,T6,T7)` |
 
 ## Cross-module dependencies
 
-- **UI**: BaseView extends EventDispatcher for auto-cleanup.
+- **UI**: BaseView owns an EventDispatcher for cleanup on removal.
 - **Timer**: Application focus events used by Timer module.
 
 ## Output checklist

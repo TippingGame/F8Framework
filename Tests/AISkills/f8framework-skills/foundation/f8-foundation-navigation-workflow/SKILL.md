@@ -16,7 +16,7 @@ description: Use as the routing skill for selecting the correct F8Framework laye
 
 ## Routing source
 
-- Assets/f8framework-skills/SKILL.md
+- [F8Framework skills index](../../SKILL.md). Resolve each workflow relative to the index using `<layer>/<skill-name>/SKILL.md`.
 
 ## Layer → Skill mapping
 

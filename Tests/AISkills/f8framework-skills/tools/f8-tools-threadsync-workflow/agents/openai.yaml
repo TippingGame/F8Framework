@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Thread Dispatch"
+  short_description: "Dispatch worker results to the Unity main thread"
+  default_prompt: "Use $f8-tools-threadsync-workflow to dispatch worker results to the Unity main thread."

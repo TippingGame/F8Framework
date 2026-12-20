@@ -1,18 +1,16 @@
 ---
 name: f8framework-skills
-description: Use as the master index and router for the full F8Framework skill library. Trigger when selecting the correct skill or skill chain across foundation bootstrap, runtime features, editor tooling, utility tools, and build packaging workflows.When a feature needs to be implemented, priority should be given to using the skills of F8Framework.
+description: Select and sequence F8Framework workflows for Unity setup, gameplay modules, editor tools, runtime utilities and builds. Use when an F8 task spans modules or its starting point is unclear.
 ---
 
 # F8Framework Skills Index
 
-
-
-Use this skill as the human-readable master index for the F8 skill library.
+Use the index to find the relevant workflows. Read each selected `<layer>/<skill-name>/SKILL.md` relative to this file, even when the host only discovers the index.
 
 ## Summary
 
 - Total layers: `5`
-- Total skills: `48`
+- Workflows: `48` plus this index
 - Layer counts:
 - `foundation`: `2`
 - `features`: `22`
@@ -117,18 +115,13 @@ Use this skill as the human-readable master index for the F8 skill library.
 - Use editor skills to explain the F5 window, panel ownership, and parameter editing.
 - Use `f8-build-buildpkg-workflow` to execute packaging, generate metadata, and verify release artifacts.
 
-## Directory layout
+## Resolve paths and verify results
 
-F8Framework/skills/
-- foundation/
-- features/
-- editor/
-- tools/
-- build/
+The framework ships this directory under `Tests/AISkills/f8framework-skills`. When installed separately, keep its relative layout. Resolve framework examples against the Unity project in use. Look for `Assets/F8Framework` or the installed package `com.tippinggame.f8framework`. For UPM, use the package's resolved path for filesystem reads and `Packages/com.tippinggame.f8framework` for Unity asset paths.
 
-## Entry points
+- [Choose workflows](foundation/f8-foundation-navigation-workflow/SKILL.md)
+- [Initialize the framework](foundation/f8-foundation-bootstrap-workflow/SKILL.md)
 
-- Master navigation skill: `F8Framework/skills/foundation/f8-foundation-navigation-workflow/SKILL.md`
-- Framework bootstrap skill: `F8Framework/skills/foundation/f8-foundation-bootstrap-workflow/SKILL.md`
+For Unity operations, prefer Unity MCP when available. Check the project root and editor state before making changes. After generation or import, wait for compilation and domain reload to finish, inspect Console errors and verify the resulting files or scene state. A menu invocation confirms only the request.
 
-
+For framework tests, use the relevant module under `开发工具/自动化测试/各模块测试` or run `执行全部测试`. Wait for a fresh `Library/F8Tests/Reports/latest.json` for the requested scope, check the case count, failures, skipped or inconclusive cases and errors. For an MCP test job, poll its job ID to completion. Report any checks that could not run.

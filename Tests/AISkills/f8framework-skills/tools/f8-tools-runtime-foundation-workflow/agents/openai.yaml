@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Runtime Utilities"
+  short_description: "Choose F8 helpers for time, sorting and Unity tasks"
+  default_prompt: "Use $f8-tools-runtime-foundation-workflow to choose F8 helpers for time, sorting and Unity tasks."

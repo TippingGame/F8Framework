@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Localization"
+  short_description: "Load translations and verify language switching"
+  default_prompt: "Use $f8-features-localization-workflow to load translations and verify language switching."

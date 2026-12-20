@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Coroutines"
+  short_description: "Run a coroutine and verify its cancellation"
+  default_prompt: "Use $f8-tools-coroutine-mainthread-workflow to run a coroutine and verify its cancellation."

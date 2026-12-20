@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Module Templates"
+  short_description: "Generate a module script and check its registration"
+  default_prompt: "Use $f8-editor-module-workflow to generate a module script and check its registration."

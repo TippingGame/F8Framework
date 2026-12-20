@@ -56,9 +56,9 @@ description: Use when working with Runtime Foundation utility helpers — Algori
 ## Workflow
 
 1. Identify the utility category needed (Algorithm/Assert/Time/Unity/Program).
-2. All utilities are in the `Util` namespace or extensions.
-3. Reference directly — no module initialization needed.
-4. These are static/extension methods, not managed modules.
+2. Import `F8Framework.Core`. `Util` is a partial static class. Select a nested helper, e.g. `Util.Time.SecondTimeStamp()` for UTC Unix seconds, or `Util.Algorithm.SortByAscend(items, x => x.Score)`.
+3. For daily schedules divide UTC seconds by 86400. Validate with a fixed day and the next day. The method named `MicrosecondTimeStamp()` returns .NET ticks since the epoch. Use seconds or milliseconds when those units suffice.
+4. Pure helpers need no modules. `Util.Unity` coroutine helpers use `ModuleCenter.GetBehaviour()` and therefore need a running launcher. Initialize `UnityThreadSync.Instance` on the Unity thread before using dispatch helpers from workers.
 
 ## Output checklist
 

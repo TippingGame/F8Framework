@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Audio"
+  short_description: "Configure music, voices and sound effects"
+  default_prompt: "Use $f8-features-audio-workflow to configure music, voices and sound effects."

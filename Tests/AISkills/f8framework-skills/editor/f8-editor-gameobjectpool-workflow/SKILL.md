@@ -30,11 +30,11 @@ description: Use when working with GameObjectPool editor tools — preload pool 
 
 ## Workflow
 
-1. Create a `PoolsPreset` ScriptableObject via right-click → Create.
-2. Add prefab references and configure pool size/capacity per prefab.
+1. In the Project window use `Assets/（F8预加载对象池）/（PoolsPreset.asset）`. The editor script opens interactive naming. For unattended runs create a `ScriptableObject.CreateInstance<PoolsPreset>()` and use `AssetDatabase.CreateAsset` with a fresh path when persistence is required.
+2. Each row needs an enabled flag, prefab, positive capacity and preload size. `Presets` is read-only. Edit the serialized `_poolPresets` array with `SerializedObject`. Set its row fields `_enabled`, `_prefab`, `_capacity`, `_preloadSize`, then call `ApplyModifiedProperties()`. Reopen and compare the runtime properties.
 3. Install at runtime: `FF8.GameObjectPool.InstallPools(poolsPreset)`.
 4. Alternatively, configure pools via code with `PopulatePool()` and `SetCapacity()`.
-5. Use the Inspector to adjust pool settings visually during development.
+5. Use the Inspector to adjust pool settings visually during development. `InstallPools` skips disabled entries and clamps preload to the range 0 through capacity. Verify a spawn and despawn in Play Mode separately from the asset check.
 
 ## Output checklist
 

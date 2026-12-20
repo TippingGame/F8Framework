@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Data Conversion"
+  short_description: "Convert UTF-8, Base64 and hexadecimal values"
+  default_prompt: "Use $f8-tools-converter-workflow to convert UTF-8, Base64 and hexadecimal values."

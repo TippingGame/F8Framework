@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Module Lifecycle"
+  short_description: "Register modules and check update and teardown order"
+  default_prompt: "Use $f8-features-module-workflow to register modules and check update and teardown order."

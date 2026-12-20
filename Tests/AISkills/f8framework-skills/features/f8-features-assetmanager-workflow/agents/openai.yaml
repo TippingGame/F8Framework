@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Asset Loading"
+  short_description: "Load mapped assets and verify bundle dependencies"
+  default_prompt: "Use $f8-features-assetmanager-workflow to load mapped assets and verify bundle dependencies."

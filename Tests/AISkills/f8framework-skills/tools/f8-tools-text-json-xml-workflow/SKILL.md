@@ -40,23 +40,21 @@ description: Use when working with Text/JSON/XML tools — text processing, LitJ
 - Long type fix
 
 ### XML (Xml.cs)
-- XML reading and writing
-- XML node navigation
-- Attribute access
+- `Util.Xml` serializes DTOs with XmlSerializer and reports an enum result via callbacks.
 
 ## Workflow
 
-1. For JSON: use `JsonMapper.ToJson(obj)` / `JsonMapper.ToObject<T>(jsonString)`.
-2. LitJson automatically handles Unity types — no special configuration.
-3. For XML: use `Xml` class methods for reading/writing.
-4. For text: use `Text` class utility methods.
+1. Import `F8Framework.Core`. Use the wrappers `string text = Util.LitJson.ToJson(data)` and `var loaded = Util.LitJson.ToObject<MyConfig>(text)`. Compare domain fields after a round trip, including non-ASCII text and numeric bounds.
+2. `JsonMapper` directly requires a LitJson assembly reference. Prefer the F8 wrappers for typed DTOs. Keep a public parameterless constructor available and preserve reflection-only types in player builds.
+3. Use `Util.Xml.SaveXmlToFile(path, data, (code, message) => ...)` and `Util.Xml.LoadXmlFromText<MyConfig>(text, (code, data, message) => ...)`. Only consume the result on `Util.Xml.ResponseCode.SUCCESS`.
+4. For text use `Util.Text.GetUTF8Length(value)` or `Util.Text.IsStringValid(value)`.
 
 ## Common error handling
 
 | Error | Cause | Solution |
 |-------|-------|----------|
 | JSON serialization fails | Unsupported type | Check LitJson type support list |
-| DateTime precision loss | Default DateTime handling | Already fixed in F8's LitJson |
+| DateTime precision loss | Format or type mismatch | Compare round-tripped timestamps on the target platform |
 
 ## Output checklist
 

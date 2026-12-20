@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Configuration Tables"
+  short_description: "Load and query generated Excel configuration data"
+  default_prompt: "Use $f8-features-exceltool-workflow to load and query generated Excel configuration data."

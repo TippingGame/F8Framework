@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Content Updates"
+  short_description: "Check content versions and validate the update plan"
+  default_prompt: "Use $f8-features-hotupdatemanager-workflow to check content versions and validate the update plan."

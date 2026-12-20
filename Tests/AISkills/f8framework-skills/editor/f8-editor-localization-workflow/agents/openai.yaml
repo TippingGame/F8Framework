@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Language Preview"
+  short_description: "Preview translated content in the Unity Editor"
+  default_prompt: "Use $f8-editor-localization-workflow to preview translated content in the Unity Editor."

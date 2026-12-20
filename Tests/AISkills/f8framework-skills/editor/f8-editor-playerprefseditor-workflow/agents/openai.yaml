@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 PlayerPrefs Editor"
+  short_description: "Inspect typed preferences for the current Unity project"
+  default_prompt: "Use $f8-editor-playerprefseditor-workflow to inspect typed preferences for the current Unity project."

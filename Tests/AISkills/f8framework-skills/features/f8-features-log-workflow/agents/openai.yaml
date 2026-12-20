@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Logging"
+  short_description: "Configure runtime logs and diagnose missing messages"
+  default_prompt: "Use $f8-features-log-workflow to configure runtime logs and diagnose missing messages."

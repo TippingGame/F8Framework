@@ -29,24 +29,23 @@ Component references are auto-generated based on child GameObject naming:
 
 | Format | Example | Generated Field |
 |--------|---------|----------------|
-| `SimpleName_ComponentType` | `Title_Text` | `Text Title_Text` |
-| `Name_ComboType` | `Btn_Button_Image` | `Button Btn_Button; Image Btn_Image` |
-| `Name_Type[index]` | `Item_Image[0]` | Array of Image components |
+| `SimpleName_ComponentType` | `Title_Text` | `Text Title_Text_Text` |
+| `Name_ComboType` | `Btn_Button_Image` | `Button Btn_Button_Image_Button` and `Image Btn_Button_Image_Image` |
+| `Name_Type[index]` | `Item_Image[0]` | Individual field and `Image[] Item_Image_Image` |
 
 ### Rules
 - Only allows: letters, digits, underscores, and Chinese characters
-- First character cannot be a digit
-- Final format: `SimplifiedName_ComponentType`
+- A leading digit gets an underscore prefix. The generated name combines the **entire** normalized child name with the matched key. Alias keys such as `btn` and `img` retain their case.
 - Combo types separated by underscore: `Button_Image`
 - Arrays supported: `Image[0]`, `Image[1]`
-- May need to click generate button twice
+- Matching checks each underscore-delimited token for a registered substring and requires a matching component. Test for accidental matches such as `go`. Sparse arrays allocate through the highest index, leaving holes.
 
 ## Workflow
 
 1. Create UI hierarchy with properly named child GameObjects.
-2. Attach BaseView script to root GameObject.
-3. Click the component bind generation button in Inspector.
-4. Generated code appears between auto-generated markers in BaseView.
+2. Attach a project-owned BaseView or BaseItem subclass to the root. Keep two lines containing `// Auto-generated component bindings below` in its source. The generator rewrites the block between them.
+3. Choose `Bind()` for naming conventions, or `BindAllUIComponents()` to discover mapped UI types without naming hints. Both are editor-only methods. The root is skipped and the search stops below nested BaseItem objects.
+4. Run the chosen generator once, wait for compilation and script reload, reacquire the component and run it again to assign references. Save the prefab or scene, reopen it and assert that fields point to the expected objects. Never trigger regeneration from every domain reload.
 5. Add new type mappings in `DefaultCodeBindNameTypeConfig.cs` if needed.
 
 ## Common error handling

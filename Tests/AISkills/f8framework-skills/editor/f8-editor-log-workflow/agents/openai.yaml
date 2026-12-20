@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Log Viewer"
+  short_description: "Set up the log viewer and check Console navigation"
+  default_prompt: "Use $f8-editor-log-workflow to set up the log viewer and check Console navigation."

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.327] - 2026-12-20
+
+1. 修复仅启用新版 Input System 时启动器和 FF8.Input 仍调用旧输入接口的问题，保留旧版及 Both 模式的虚拟设备行为，并增加启动回归测试
+2. 修复 BaseView 和 BaseItem 脚本模板在没有打开动画时漏调 OnViewOpen 的问题
+3. 补齐 48 个 AI 工作流的入口配置，修正技能路由、模块示例、编辑器操作和自动化验证步骤
+4. 修复 Unity 6 兼容性测试脚本的 .meta 格式，保留原有 GUID
+
 ## [3.2.326] - 2026-12-19
 
 1. 适配 Unity 6000.7.0f1，保留 Unity 2021.3 等旧版本的条件编译分支，并更新 uGUI、EntityId、SceneHandle、物理材质和 TMP Shader 兼容处理

@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Workflow Selection"
+  short_description: "Choose the workflows for a cross-module Unity task"
+  default_prompt: "Use $f8-foundation-navigation-workflow to choose the workflows for a cross-module Unity task."

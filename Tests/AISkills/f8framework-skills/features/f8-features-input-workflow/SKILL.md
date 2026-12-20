@@ -5,7 +5,21 @@ description: Use when implementing or troubleshooting Input feature workflows �
 
 # Input Feature Workflow
 
-> **⚠️ IMPORTANT**: Before using this feature, you **MUST** formally initialize F8Framework in the launch sequence. Ensure `ModuleCenter.Initialize(this);` has run first, then create the required module, for example `FF8.Input = ModuleCenter.CreateModule<InputManager>(new DefaultInputHelper());`.
+## Select the input backend before the first FF8.Input access
+
+Inspect the project's Player Settings → Active Input Handling and compile symbols. After `ModuleCenter.Initialize(this)` and the message module, use this in the one launcher that drives ModuleCenter. The bundled launcher and lazy getter use this selection. Both mode keeps the legacy backend for virtual devices. A custom launcher can choose the new helper explicitly in Both mode.
+
+```csharp
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+FF8.Input = ModuleCenter.CreateModule<InputManager>(new InputSystemHelper());
+#else
+FF8.Input = ModuleCenter.CreateModule<InputManager>(new DefaultInputHelper());
+#endif
+```
+
+An explicit `DefaultInputHelper` uses `UnityEngine.Input` and will fail on key polling in new-input-only projects. Plain key polling such as `FF8.Input.GetKeyDown(KeyCode.H)` works with the new helper without an action asset. For action bindings supply an InputActionAsset via `FF8.Input.UseInputSystem(new InputSystemHelper(), inputActionAsset)`. Guard action API calls and imports with `#if ENABLE_INPUT_SYSTEM` and reference Unity.InputSystem from the calling assembly.
+
+For uGUI, check for exactly one active EventSystem and an appropriate UI input module. UIManager only creates them if EventSystem.current is missing. Test an actual pointer click or swipe and a keyboard shortcut separately. Directly invoking Button.onClick does not exercise the device.
 
 
 ## Use this skill when
@@ -37,15 +51,15 @@ description: Use when implementing or troubleshooting Input feature workflows �
 
 ## API quick reference
 
-### Device management
+### Legacy virtual device management (DefaultInputHelper)
 ```csharp
 FF8.Input.SwitchDevice(new StandardInputDevice()); // Hot-switch device (keeps callbacks)
-FF8.Input.IsEnableInputDevice = false;              // Enable/disable input
+FF8.Input.IsEnableInputDevice = true;
 ```
 
 ### Button callbacks
 ```csharp
-// Register callbacks: Started (press begin), Performed (held), Canceled (released)
+// Register callbacks: Started (begin), Performed (press edge), Canceled (release)
 FF8.Input.AddButtonStarted(InputButtonType.MouseLeft, OnButton);
 FF8.Input.AddButtonPerformed(InputButtonType.MouseLeft, OnButton);
 FF8.Input.AddButtonCanceled(InputButtonType.MouseLeft, OnButton);
@@ -57,9 +71,8 @@ FF8.Input.RemoveButtonPerformed(InputButtonType.MouseLeft, OnButton);
 FF8.Input.RemoveButtonCanceled(InputButtonType.MouseLeft, OnButton);
 FF8.Input.RemoveAxisValueChanged(InputAxisType.MouseX, OnAxis);
 
-// Clear all
-FF8.Input.ClearAllAction();
-FF8.Input.ResetAll();
+// ClearAllAction and ResetAll affect other listeners or shared state.
+// Use them only for a global reset.
 
 void OnButton(string name) { }
 void OnAxis(float value) { }
@@ -91,6 +104,7 @@ float v = FF8.Input.GetAxis(InputAxisType.Vertical);
 
 ### Advanced Input System API
 ```csharp
+// Use a string field named savedJson and load it from your settings before this example.
 // Requires Active Input Handling = Input System Package (New) or Both
 FF8.Input.UseInputSystem(new InputSystemHelper(), inputActionAsset);
 
@@ -115,14 +129,20 @@ FF8.Input.FindActionMap("UI");
 FF8.Input.FindAction("UI/Click");
 
 // Rebinding
+// Restore previously saved overrides after UseInputSystem and before starting a rebind.
+if (!string.IsNullOrEmpty(savedJson))
+    FF8.Input.LoadBindingOverridesFromJson(savedJson);
 int bindingIndex = FF8.Input.FindBindingIndex("Player/Jump", "<Keyboard>/space");
-FF8.Input.StartRebind("Player/Jump", bindingIndex, OnRebindCompleted, OnRebindCanceled);
-bool isRebinding = FF8.Input.IsRebinding;
-FF8.Input.CancelRebind();
-FF8.Input.RemoveBindingOverride("Player/Jump", 0);
-FF8.Input.RemoveAllBindingOverrides();
-FF8.Input.LoadBindingOverridesFromJson(savedJson);
-string savedJson = FF8.Input.SaveBindingOverridesAsJson();
+if (bindingIndex >= 0 && !FF8.Input.IsRebinding)
+{
+    FF8.Input.StartRebind("Player/Jump", bindingIndex, (action, displayString) =>
+    {
+        savedJson = FF8.Input.SaveBindingOverridesAsJson();
+        OnRebindCompleted(action, displayString); // Persist savedJson in the owning component.
+    }, OnRebindCanceled);
+}
+// CancelRebind() is for a separate cancellation request.
+// For a user-requested reset use RemoveBindingOverride or RemoveAllBindingOverrides.
 
 // ControlScheme / devices
 string currentControlScheme = FF8.Input.CurrentControlScheme;
@@ -198,7 +218,12 @@ FF8.Input.WasPressedThisFrame(1, "Player/Jump");
 FF8.Input.WasReleasedThisFrame(1, "Player/Jump");
 FF8.Input.IsPressed(1, "Player/Jump");
 
-// Cleanup in OnDestroy
+// Remove the matching callbacks for each example you used.
+FF8.Input.RemoveButtonStarted(1, "Player/Jump", OnAction);
+FF8.Input.RemoveButtonPerformed(1, "Player/Jump", OnAction);
+FF8.Input.RemoveButtonCanceled(1, "Player/Jump", OnAction);
+FF8.Input.RemoveValueChanged<Vector2>(1, "Move", OnMove);
+FF8.Input.RemoveButtonStarted("Player/Jump", OnAction);
 FF8.Input.RemoveButtonPerformed("Player/Jump", OnAction);
 FF8.Input.RemoveButtonCanceled("Player/Jump", OnAction);
 FF8.Input.RemoveValueChanged<Vector2>("Move", OnMove);
@@ -210,24 +235,26 @@ FF8.Input.RemovePlayerLeft(OnPlayerLeft);
 FF8.Input.RemovePlayerControlsChanged(OnPlayerControlsChanged);
 ```
 
-### Custom input device
+### Custom input device (DefaultInputHelper only)
 ```csharp
 public class MyDevice : InputDeviceBase
 {
-    public override void OnInit()
+    public bool JumpHeld { get; set; }
+    public override void OnStartUp()
     {
         RegisterVirtualButton("Jump");
     }
-    public override void OnUpdate()
+    public override void OnRun()
     {
-        if (/* jump condition */) SetButtonDown("Jump");
+        if (JumpHeld) SetButtonDown("Jump");
+        else SetButtonUp("Jump");
     }
-    public override void OnDestroy()
+    public override void OnShutdown()
     {
         UnRegisterVirtualButton("Jump");
     }
 }
-// Set hotkeys or check source in FF8.Input.CurrentDevice
+// Pass the instance to FF8.Input.SwitchDevice and update JumpHeld before polling.
 ```
 
 ## Workflow
@@ -248,11 +275,11 @@ public class MyDevice : InputDeviceBase
 |-------|-------|----------|
 | Input not responding | `IsEnableInputDevice` is false | Set to true |
 | Callback fires twice | Registered both callback and polling | Choose one pattern |
-| Custom device not working | Missing `RegisterVirtualButton` | Register all virtual buttons in `OnInit` |
+| Custom device not working | Missing `RegisterVirtualButton` | Register all virtual buttons in `OnStartUp` |
 
 ## Cross-module dependencies
 
-- None — Input is self-contained.
+- Configure the backend in the launcher. For UI interaction, also check UIManager, EventSystem, GraphicRaycaster and enabled input module.
 
 ## Output checklist
 

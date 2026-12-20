@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Reflection"
+  short_description: "Find types and refresh the loaded assembly list"
+  default_prompt: "Use $f8-tools-assembly-reflection-workflow to find types and refresh the loaded assembly list."

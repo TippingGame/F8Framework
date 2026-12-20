@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Binary Serialization"
+  short_description: "Round-trip typed data with the F8 binary serializer"
+  default_prompt: "Use $f8-tools-binaryserializer-workflow to round-trip typed data with the F8 binary serializer."

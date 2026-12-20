@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Pool Presets"
+  short_description: "Configure pool presets and verify preload settings"
+  default_prompt: "Use $f8-editor-gameobjectpool-workflow to configure pool presets and verify preload settings."

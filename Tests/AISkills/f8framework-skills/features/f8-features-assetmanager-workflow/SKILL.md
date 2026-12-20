@@ -18,7 +18,7 @@ description: Use when implementing or troubleshooting AssetManager feature workf
 ## Path resolution
 
 1. Prefer project source at Assets/F8Framework.
-2. If F8Framework is installed as a package, use Packages/F8Framework.
+2. If F8Framework is installed as a package, use Packages/com.tippinggame.f8framework.
 3. For usage docs, read: Assets/F8Framework/Tests/AssetManager/README.md
 
 ## Sources of truth
@@ -59,16 +59,27 @@ Sprite remote = FF8.Asset.Load<Sprite>("PackForest01", "PackForest01_12",
 
 ### Async loading
 ```csharp
-// Callback
-FF8.Asset.LoadAsync<GameObject>("Cube", (go) => { Instantiate(go); });
-// Coroutine
-yield return FF8.Asset.LoadAsync<GameObject>("Cube");
-// async/await (WebGL compatible)
-await FF8.Asset.LoadAsync<GameObject>("Cube");
-// Loader handle
-BaseLoader loader = FF8.Asset.LoadAsync<GameObject>("Cube");
-yield return loader;
-GameObject result = loader.GetAssetObject<GameObject>();
+// Choose one method. Import System.Collections for the coroutine.
+void LoadWithCallback()
+{
+    FF8.Asset.LoadAsync<GameObject>("Cube", go => { if (go) Instantiate(go); });
+}
+
+IEnumerator LoadInCoroutine()
+{
+    BaseLoader loader = FF8.Asset.LoadAsync<GameObject>("Cube");
+    yield return loader;
+    GameObject result = loader.GetAssetObject<GameObject>();
+    if (result) Instantiate(result);
+}
+
+async System.Threading.Tasks.Task LoadWithAwait()
+{
+    var loader = FF8.Asset.LoadAsync<GameObject>("Cube");
+    await loader;
+    var result = loader.GetAssetObject<GameObject>();
+    if (result) Instantiate(result);
+}
 ```
 
 ### Batch loading
@@ -76,7 +87,7 @@ GameObject result = loader.GetAssetObject<GameObject>();
 FF8.Asset.LoadDir("UI/Prefabs");                         // Sync folder
 FF8.Asset.LoadDirAsync("UI/Prefabs", () => { });          // Async folder
 BaseDirLoader dirLoader = FF8.Asset.LoadDirAsync("UI/Prefabs"); // Loader handle
-// Interate progress
+// Iterate progress
 foreach (var progress in FF8.Asset.LoadDirAsyncCoroutine("UI/Prefabs"))
 {
     yield return progress;
@@ -108,6 +119,13 @@ FF8.Asset.UnloadUnused(true);
 FF8.Asset.UnloadSceneAsync("Scene");
 FF8.Asset.UnloadUnusedAsync(true);
 ```
+
+## Validate Resources keys before a player build
+
+1. Refresh and import new assets, then run F8 generation after prefabs have been saved. In an automation pipeline wait for script compilation and any domain reload before inspecting the outputs.
+2. Resolve `AssetMap/Resources/ResourceMap.json` and `AssetMap/Resources/AssetBundleMap.json` under the active framework root. AssetManager.OnInit reads the two TextAssets once. Restart play mode after regenerating them. If configuration encryption is enabled, use the framework's configured reader.
+3. For example, the default short-key map for `Assets/Resources/Art/Hero.png` can contain `"Hero":["Art/Hero"]`. Load the key `"Hero"` and confirm the expected type. A UI RawImage needs a Texture2D. A UI Image needs a Sprite and the appropriate importer settings. Check the actual map keys if full-path mode is enabled.
+4. The default lookup checks the bundle map before the resource map. Resolve duplicate names or select the correct mode explicitly. Verify a standalone player loads each required key. An editor-only AssetDatabase lookup can hide an outdated map.
 
 ## Workflow
 

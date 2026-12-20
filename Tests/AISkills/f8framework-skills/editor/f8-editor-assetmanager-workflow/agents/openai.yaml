@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Asset Editor"
+  short_description: "Generate asset indexes and inspect bundle names"
+  default_prompt: "Use $f8-editor-assetmanager-workflow to generate asset indexes and inspect bundle names."

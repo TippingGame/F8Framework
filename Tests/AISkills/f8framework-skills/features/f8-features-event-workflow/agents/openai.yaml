@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Events"
+  short_description: "Dispatch typed events and verify listener cleanup"
+  default_prompt: "Use $f8-features-event-workflow to dispatch typed events and verify listener cleanup."

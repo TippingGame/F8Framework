@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 State Machines"
+  short_description: "Implement state transitions and test machine cleanup"
+  default_prompt: "Use $f8-features-fsm-workflow to implement state transitions and test machine cleanup."

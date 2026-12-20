@@ -1,0 +1,4 @@
+interface:
+  display_name: "F8 Excel Import"
+  short_description: "Import Excel sheets and verify generated data classes"
+  default_prompt: "Use $f8-editor-exceltool-workflow to import Excel sheets and verify generated data classes."

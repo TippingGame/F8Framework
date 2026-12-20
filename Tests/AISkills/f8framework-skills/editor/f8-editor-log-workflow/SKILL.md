@@ -32,11 +32,13 @@ description: Use when working with Log editor tools — LogViewer setup, debug c
 
 ## Workflow
 
-1. Add LogViewer component to a scene GameObject, or load as asset.
-2. Register debug commands: `Function.Instance.AddCommand(this, "MethodName", params)`.
-3. Register cheat codes: `Function.Instance.AddCheatKeyCallback(callback)`.
+1. Use the configured prefab at `Runtime/Log/Extensions/Prefabs/LogViewer.prefab` under the framework root. An empty GameObject with a bare LogViewer is insufficient. Initialization expects a Viewer on child 0 and its configured subviews.
+2. Register a uniquely named method with `Function.Instance.AddCommand(this, nameof(MyCommand), new object[] { 7 })` for a method accepting one integer, or omit the array for a parameterless command. Validate the resolved `methodInfo` before use. Repeated registration appends duplicates.
+3. Pair `Function.Instance.AddCheatKeyCallback(callback)` with `RemoveCheatKeyCallback(callback)` on teardown.
 4. LogViewer appears at runtime via keyboard/touch activation.
 5. Use LogViewer to execute commands, view logs, and check system status.
+
+The editor-side file `Editor/Log/OpenAssetLogLine.cs` handles Console double-click navigation. It requires a positive line, a C# asset, focus on the Console and a selected stack containing `LogF8.cs`. Unity 6000.3+ uses `EntityId` while older versions use an integer ID. For a noninteractive test validate the prefab, invoke a test command with an isolated `new Function()`, and assert that line zero declines navigation without launching an IDE.
 
 ## Output checklist
 
