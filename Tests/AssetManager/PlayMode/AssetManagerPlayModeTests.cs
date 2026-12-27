@@ -118,6 +118,49 @@ namespace F8Framework.AssetManager.PlayModeTests
         }
 
         [Test]
+        public void ResourcesLoadAllReturnsMainObjectWithoutFalseError()
+        {
+            var values = assets.LoadAll("GameVersion");
+            Assert.IsInstanceOf<TextAsset>(values["GameVersion"]);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [UnityTest]
+        public IEnumerator CoroutineOverloadsLoadAndRetainTheSameResource()
+        {
+            yield return assets.LoadAsyncCoroutine<TextAsset>("GameVersion");
+            var loader = resources.GetResourceLoader("GameVersion");
+            Assert.IsNotNull(loader);
+            Assert.IsTrue(loader.GetAssetObject<TextAsset>() != null);
+            yield return assets.LoadAsyncCoroutine("GameVersion", typeof(TextAsset));
+            Assert.AreEqual(2, loader.RefCount);
+            assets.Unload("GameVersion", true);
+            assets.Unload("GameVersion", true);
+            Assert.IsNull(resources.GetResourceLoader("GameVersion"));
+        }
+
+        [UnityTest]
+        public IEnumerator IncompatibleReadDoesNotReplaceTheSuccessfulCache()
+        {
+            var current = assets.Load<TextAsset>("GameVersion");
+            UnityEngine.Object value = current;
+            var handle = assets.LoadAsync("GameVersion", typeof(GameObject), obj => value = obj);
+            Assert.AreSame(current, assets.GetAssetObject<TextAsset>("GameVersion"));
+            yield return WaitUntilDone(() => handle.IsCompleted);
+            Assert.IsNull(value);
+            Assert.AreSame(current, assets.GetAssetObject<TextAsset>("GameVersion"));
+        }
+
+        [Test]
+        public void RuntimeTypeLookupNeverReturnsAnIncompatibleCachedAsset()
+        {
+            var current = assets.Load<TextAsset>("GameVersion");
+            Assert.IsTrue(current != null);
+            Assert.IsNull(resources.GetAssetObject("GameVersion", typeof(GameObject), null, out _));
+            Assert.AreSame(current, resources.GetAssetObject("GameVersion", typeof(UnityEngine.Object), null, out _));
+        }
+
+        [Test]
         public void UnknownNameIsASingleNoOpInBothModes()
         {
             int count = 0;
@@ -175,6 +218,129 @@ namespace F8Framework.AssetManager.PlayModeTests
             assets.UnloadAsync("GameVersion", true, () => callbacks++);
             Assert.AreEqual(2, callbacks);
             Assert.IsNull(resources.GetResourceLoader("GameVersion"));
+        }
+
+        [Test]
+        public void SoftReleaseByObjectAndFinalReleaseByLoaderUseTheSameCount()
+        {
+            var value = assets.Load<TextAsset>("GameVersion");
+            var loader = resources.GetResourceLoader("GameVersion");
+            resources.Unload(value);
+            Assert.AreEqual(0, loader.RefCount);
+            Assert.AreSame(value, assets.Load("GameVersion"));
+            resources.Unload(loader, true);
+            Assert.IsNull(resources.GetResourceLoader("GameVersion"));
+        }
+
+        [UnityTest]
+        public IEnumerator ThrowingWaiterDoesNotSuppressTheNextWaiterOrUnload()
+        {
+            var events = new List<string>();
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidOperationException: F8 waiter"));
+            var loader = assets.LoadAsync<TextAsset>("GameVersion");
+            loader.SetOnCompleted(() => throw new InvalidOperationException("F8 waiter"));
+            loader.SetOnCompleted(() => events.Add("waiter"));
+            assets.UnloadAsync("GameVersion", true, () => events.Add("unload"));
+            yield return WaitUntilDone(() => events.Contains("unload"));
+            CollectionAssert.AreEqual(new[] { "waiter", "unload" }, events);
+            Assert.IsNull(resources.GetResourceLoader("GameVersion"));
+        }
+
+        [Test]
+        public void EmptySingleAssetPathDoesNotCreateOrRetainALoader()
+        {
+            ResourceMap.Mappings["NoPath"] = Array.Empty<string>();
+            Assert.IsNull(assets.Load<TextAsset>("NoPath"));
+            Assert.IsNull(assets.Load("NoPath", typeof(TextAsset)));
+            Assert.IsNull(assets.Load("NoPath"));
+            var loader = assets.LoadAsync("NoPath");
+            Assert.IsTrue(loader.IsCompleted);
+            Assert.IsEmpty(resources.GetResourceLoaders());
+        }
+
+        [Test]
+        public void EmptyCollectionLookupCompletesOnceWithoutIndexingAnEmptyPath()
+        {
+            ResourceMap.Mappings["NoPath"] = Array.Empty<string>();
+            int callbacks = 0;
+            Assert.IsNull(assets.GetAssetObject<TextAsset>("NoPath"));
+            Assert.IsNull(assets.GetAllAssetObject("NoPath"));
+            Assert.IsNull(assets.GetAllAssetObject<TextAsset>("NoPath"));
+            Assert.AreEqual(0f, assets.GetLoadProgress("NoPath"));
+            Assert.IsNull(assets.LoadAll<TextAsset>("NoPath"));
+            Assert.IsNull(assets.LoadSub<TextAsset>("NoPath"));
+            var all = assets.LoadAllAsync<TextAsset>("NoPath", values => { if (values == null) callbacks++; });
+            var sub = assets.LoadSubAsync<TextAsset>("NoPath", callback: values => { if (values == null) callbacks++; });
+            Assert.IsTrue(all.IsCompleted && sub.IsCompleted);
+            Assert.AreEqual(2, callbacks);
+            Assert.IsEmpty(resources.GetResourceLoaders());
+        }
+
+        [Test]
+        public void InvalidSceneResourceTerminatesWithoutStartingSceneActivation()
+        {
+            ResourceMap.Mappings["NoScene"] = Array.Empty<string>();
+            var scene = assets.LoadSceneAsync("NoScene", mode: AssetService.AssetAccessMode.RESOURCE);
+            int finished = 0;
+            scene.SetOnCompleted(() => finished++);
+            Assert.IsTrue(scene.IsCompleted);
+            Assert.IsFalse(scene.LoaderSuccess);
+            Assert.AreEqual(1, finished);
+            Assert.IsFalse(scene.SceneObject.IsValid());
+            int unloaded = 0;
+            Assert.IsNull(assets.UnloadSceneAsync("NoScene", mode: AssetService.AssetAccessMode.RESOURCE,
+                callback: () => unloaded++));
+            Assert.AreEqual(1, unloaded);
+        }
+
+        [Test]
+        public void EmptyAndFullyCachedDirectoriesNotifyExactlyOnce()
+        {
+            ResourceMap.Mappings["Empty" + AssetService.DirSuffix] = Array.Empty<string>();
+            ResourceMap.Mappings["Cached" + AssetService.DirSuffix] = new[] { "", "GameVersion", null, "GameVersion" };
+            assets.Load<TextAsset>("GameVersion");
+            int completed = 0;
+            var empty = assets.LoadDirAsync("Empty", () => completed++);
+            Assert.IsTrue(empty.LoaderSuccess);
+            Assert.AreEqual(1, completed);
+            var cached = assets.LoadDirAsync("Cached", () => completed++);
+            Assert.IsTrue(cached.LoaderSuccess);
+            Assert.AreEqual(2, completed);
+            Assert.AreEqual(2, cached.Loaders.Count);
+            Assert.AreEqual(3, resources.GetResourceLoader("GameVersion").RefCount);
+        }
+
+        [UnityTest]
+        public IEnumerator MixedTypesInOneFrameDoNotShareAnIncompatibleResult()
+        {
+            int misses = 0;
+            int hits = 0;
+            var loader = assets.LoadAsync<GameObject>("GameVersion", o => { if (o == null) misses++; });
+            assets.LoadAsync<TextAsset>("GameVersion", o => { if (o != null) hits++; });
+            assets.LoadAsync<TextAsset>("GameVersion", o => { if (o != null) hits++; });
+            yield return WaitUntilDone(() => loader.IsCompleted);
+            Assert.AreEqual(1, misses);
+            Assert.AreEqual(2, hits);
+            Assert.IsNotNull(loader.GetAssetObject<TextAsset>());
+            Assert.AreEqual(3, resources.GetResourceLoader("GameVersion").RefCount);
+        }
+
+        [UnityTest]
+        public IEnumerator FailedReadCanRetryInsideCallbackWithoutCompletingNewWaiterEarly()
+        {
+            var order = new List<string>();
+            var first = assets.LoadAsync<GameObject>("GameVersion", value =>
+            {
+                if (value == null) order.Add("miss");
+                var retry = assets.LoadAsync<TextAsset>("GameVersion", item =>
+                {
+                    if (item != null) order.Add("hit");
+                });
+                retry.SetOnCompleted(() => order.Add("second waiter"));
+            });
+            first.SetOnCompleted(() => order.Add("first waiter"));
+            yield return WaitUntilDone(() => order.Count >= 4);
+            CollectionAssert.AreEqual(new[] { "miss", "first waiter", "hit", "second waiter" }, order);
         }
 
         [UnityTest]

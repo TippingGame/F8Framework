@@ -64,9 +64,15 @@ namespace F8Framework.Core
 
         public static bool GetBool(string key, bool defaultValue = default)
         {
-            var entry = LoadConfig().entries.Find(e => e.key == key);
-            return entry != null && entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Bool ?
-                entry.boolValue : defaultValue;
+            // 资源路由会频繁读取开关，避免为 List.Find 创建捕获 key 的闭包。
+            var entries = LoadConfig().entries;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry == null || entry.key != key) continue;
+                return entry.valueType == F8EditorConfig.ConfigEntry.ValueType.Bool ? entry.boolValue : defaultValue;
+            }
+            return defaultValue;
         }
 
         public static void SetBool(string key, bool value)

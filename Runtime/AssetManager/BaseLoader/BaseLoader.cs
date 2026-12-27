@@ -13,6 +13,8 @@ namespace F8Framework.Core
         public virtual float Progress => 0f;
         // 等待完成和仍持有资源是两件事。提前释放的句柄也必须结束 yield / await。
         protected bool released;
+        // 句柄持有的引用只允许由对应句柄释放，不能被按名或按对象的旧入口减掉。
+        internal int HandleReferences;
         public bool IsCompleted => LoaderSuccess || released;
         internal static BaseLoader Empty => new BaseLoader { released = true };
 
@@ -20,9 +22,25 @@ namespace F8Framework.Core
         
         protected virtual void OnComplete()
         {
+            InvokeCompletionCallbacks(TakeCompletionCallbacks());
+        }
+
+        // 用户回调可能在同一加载器上再发起请求。先取走本轮等待者，防止新请求被提前唤醒。
+        protected Action TakeCompletionCallbacks()
+        {
             var callbacks = onComplete;
             onComplete = null;
-            callbacks?.Invoke();
+            return callbacks;
+        }
+
+        protected static void InvokeCompletionCallbacks(Action callbacks)
+        {
+            if (callbacks == null) return;
+            foreach (Action callback in callbacks.GetInvocationList())
+            {
+                try { callback(); }
+                catch (Exception exception) { UnityEngine.Debug.LogException(exception); }
+            }
         }
         public void SetOnCompleted(Action onComplete)
         {

@@ -15,33 +15,45 @@ namespace F8Framework.Core
     {
         private AssetBundleManifest manifest;
         private Dictionary<string, AssetBundleLoader> assetBundleLoaders = new Dictionary<string, AssetBundleLoader>();
-        private readonly List<AssetBundleLoader> assetBundleLoadersList = new List<AssetBundleLoader>();
+        // 每个主包的依赖组只在首次持有时创建。发布后不再修改成员，允许回调重入。
+        private readonly Dictionary<string, List<AssetBundleLoader>> groups = new Dictionary<string, List<AssetBundleLoader>>();
+        // 最后一次 Release 后仍需追踪整组的卸载，直到依赖的原生操作也结束。
+        private readonly Dictionary<string, List<AssetBundleLoader>> unloadingGroups = new Dictionary<string, List<AssetBundleLoader>>();
+        private static readonly List<AssetBundleLoader> EmptyGroup = new List<AssetBundleLoader>(0);
+        private readonly HashSet<AssetBundleLoader> active = new HashSet<AssetBundleLoader>();
+        private readonly List<AssetBundleLoader> updateSnapshot = new List<AssetBundleLoader>();
 
         public Dictionary<string, AssetBundleLoader> GetAssetBundleLoaders()
         {
             return assetBundleLoaders;
         }
 
-        public int Retain(string assetBundlePath)
+        public int Retain(string assetBundlePath) => Retain(assetBundlePath, false);
+
+        internal int Retain(string assetBundlePath, bool forHandle)
         {
-            var related = GetRelatedLoaders(assetBundlePath);
-            if (related.Count == 0 && assetBundlePath != null &&
-                assetBundleLoaders.TryGetValue(assetBundlePath, out var main))
+            if (string.IsNullOrEmpty(assetBundlePath)) return 0;
+            if (!groups.TryGetValue(assetBundlePath, out var group))
             {
-                // 最后一次 Release 已移除父引用。待卸载时仍可从主包恢复整组依赖。
-                related.Add(main);
+                if (!assetBundleLoaders.TryGetValue(assetBundlePath, out var main)) return 0;
+                // 最后一次释放已经移除了父引用。实际卸载开始前仍可重新持有整组。
+                group = new List<AssetBundleLoader> { main };
                 foreach (var path in main.dependentNames.Keys)
                 {
-                    if (path != assetBundlePath && assetBundleLoaders.TryGetValue(path, out var dependency))
-                        related.Add(dependency);
+                    if (path == assetBundlePath) continue;
+                    if (!assetBundleLoaders.TryGetValue(path, out var dependency)) return 0;
+                    group.Add(dependency);
                 }
             }
 
-            foreach (var loader in related)
+            foreach (var loader in group)
                 if (loader.IsUnloading) return 0;
-            foreach (var loader in related) loader.AddParentBundle(assetBundlePath);
-            foreach (var loader in related) loader.CancelPendingUnload();
-            return related.Count;
+            groups[assetBundlePath] = group;
+            foreach (var loader in group) loader.AddParentBundle(assetBundlePath);
+            // 取消排队中的卸载会同步执行旧回调，先保护这次请求刚取得的引用。
+            if (forHandle) group[0].HandleReferences++;
+            foreach (var loader in group) loader.CancelPendingUnload();
+            return group.Count;
         }
 
         /// <summary>
@@ -57,51 +69,32 @@ namespace F8Framework.Core
         /// <returns>要完成扩展的对象列表。</returns>
         public AssetBundle Load(string assetName, System.Type assetType, ref AssetManager.AssetInfo info, string subAssetName = null, bool isLoadAll = false, bool isSubAsset = false)
         {
-            AssetBundle result;
+            return LoadGroup(info, assetType, subAssetName, isLoadAll, isSubAsset)?.AssetBundleContent;
+        }
 
-            List<string> assetBundlePaths = new List<string>(GetDependenciedAssetBundles(info.AbName));
-            
-            for (int i = 0; i < assetBundlePaths.Count; i++)
+        // 只有真正取得了引用才返回加载器。即便打开包失败，句柄也能据此精确回滚。
+        internal AssetBundleLoader LoadGroup(AssetManager.AssetInfo info, Type assetType, string subAssetName,
+            bool isLoadAll = false, bool isSubAsset = false, bool forHandle = false)
+        {
+            var group = AcquireGroup(info);
+            // 原生卸载无法同步取消，不能阻塞 Unity 主线程。回滚本次引用，允许稍后重试。
+            foreach (var member in group)
             {
-                assetBundlePaths[i] = GetAssetBundlePathByAbName(assetBundlePaths[i]);
+                if (!member.IsUnloading) continue;
+                ReleaseGroup(info.AssetBundlePath);
+                return null;
             }
-
-            assetBundlePaths.Add(info.AssetBundlePath);
-
-            int loadedCount = 0;
-            foreach (string assetBundlePath in assetBundlePaths)
+            var main = group[0];
+            if (forHandle) main.HandleReferences++;
+            string assetPath = info.AssetPath[0];
+            // 依赖先于主包完成；已提交的本地异步请求由加载器接管，不卸载再打开。
+            for (int i = group.Count - 1; i >= 0; i--)
             {
-                AssetBundleLoader loader;
-                if (assetBundleLoaders.TryGetValue(assetBundlePath, out var bundleLoader))
-                {
-                    loader = bundleLoader;
-                    loader.AddParentBundle(info.AssetBundlePath);
-                }
-                else
-                {
-                    loader = new AssetBundleLoader();
-                    loader.Init(assetBundlePath);
-                    loader.AddParentBundle(info.AssetBundlePath);
-
-                    assetBundleLoaders.Add(assetBundlePath, loader);
-                }
-                //同步清理异步
-                if (loader.AssetBundleLoadRequest?.assetBundle)
-                {
-                    loader.AssetBundleLoadRequest?.assetBundle.Unload(false);
-                }
-                
-                loader.Load();
-                
-                ++loadedCount;
-                if (loadedCount == assetBundlePaths.Count)
-                {
-                    loader.Expand(info.AssetPath[0], assetType, subAssetName, isLoadAll, isSubAsset);
-                }
+                group[i].Load();
+                main.AddDependentNames(group[i].AssetBundlePath, true);
             }
-
-            result = GetAssetBundle(info.AssetBundlePath);
-            return result;
+            main.Expand(assetPath, assetType, subAssetName, isLoadAll, isSubAsset);
+            return main;
         }
 
         /// <summary>
@@ -124,49 +117,38 @@ namespace F8Framework.Core
             bool isLoadAll = false,
             bool isSubAsset = false)
         {
-            List<string> assetBundlePaths = new List<string>(GetDependenciedAssetBundles(info.AbName));
+            return LoadGroupAsync(info, assetType, subAssetName, loadCallback, isLoadAll, isSubAsset, false);
+        }
 
-            for (int i = 0; i < assetBundlePaths.Count; i++)
-            {
-                assetBundlePaths[i] = GetAssetBundlePathByAbName(assetBundlePaths[i]);
-            }
-            assetBundlePaths.Add(info.AssetBundlePath);
-            // 提前释放最后一个外部引用时，主包和所有依赖仍需保留至资源读取结束。
-            var group = new List<AssetBundleLoader>(assetBundlePaths.Count);
-            for (int i = assetBundlePaths.Count - 1; i >= 0; i--)
-            {
-                string path = assetBundlePaths[i];
-                if (!assetBundleLoaders.TryGetValue(path, out var loader))
-                {
-                    loader = new AssetBundleLoader();
-                    loader.Init(path);
-                    assetBundleLoaders.Add(path, loader);
-                }
-                loader.AddParentBundle(info.AssetBundlePath);
-                loader.BeginGroupLoad();
-                group.Add(loader);
-                group[0].AddDependentNames(path);
-            }
-
+        internal AssetBundleLoader LoadGroupAsync(AssetManager.AssetInfo info, Type assetType, string subAssetName,
+            AssetBundleLoader.OnLoadFinished loadCallback, bool isLoadAll, bool isSubAsset, bool forHandle)
+        {
+            var group = AcquireGroup(info);
+            // 用户提前释放时仍需保留整组，直到读取结束。
+            string assetPath = info.AssetPath[0];
+            foreach (var member in group) member.BeginGroupLoad();
             var main = group[0];
+            if (forHandle) main.HandleReferences++;
             int remaining = group.Count;
+            string failure = null;
+            void Finished()
+            {
+                try { loadCallback?.Invoke(failure == null ? main.AssetBundleContent : null); }
+                finally
+                {
+                    foreach (var member in group) member.EndGroupLoad();
+                }
+            }
             foreach (var loader in group)
             {
-                loader.LoadAsync(_ =>
+                loader.LoadAsync(content =>
                 {
-                    main.AddDependentNames(loader.AssetBundlePath, true);
+                    if (content == null) failure ??= loader.LoadError ?? loader.AssetBundlePath;
+                    else main.AddDependentNames(loader.AssetBundlePath, true);
                     if (--remaining != 0) return;
-                    main.ExpandAsync(info.AssetPath[0], assetType, subAssetName, () =>
-                    {
-                        try
-                        {
-                            loadCallback?.Invoke(main.AssetBundleContent);
-                        }
-                        finally
-                        {
-                            foreach (var member in group) member.EndGroupLoad();
-                        }
-                    }, isLoadAll, isSubAsset);
+                    // 依赖缺失时禁止展开主包，否则 Unity 会缓存一个引用不完整的对象。
+                    if (failure != null) main.FailExpansion(failure, Finished);
+                    else main.ExpandAsync(assetPath, assetType, subAssetName, Finished, isLoadAll, isSubAsset);
                 });
             }
             return main;
@@ -183,34 +165,37 @@ namespace F8Framework.Core
             string assetBundlePath,
             bool unloadAllLoadedObjects = false
         ){
-            List<AssetBundleLoader> bundleLoaders = GetRelatedLoaders(assetBundlePath);
-            foreach (AssetBundleLoader loader in bundleLoaders)
+            var group = ReleaseGroup(assetBundlePath);
+            if (group.Count == 0 || group[0].IsParentBundle(assetBundlePath)) return;
+            foreach (var loader in group)
             {
-                loader.RemoveParentBundle(assetBundlePath);
-                if (!loader.IsParentBundle(assetBundlePath)) loader.RemoveDependentNames(assetBundlePath);
-
-                if (loader.TotalParentRefCount > 0)
-                    continue;
-
-                if (unloadAllLoadedObjects && (loader.IsLoadInProgress || loader.IsUnloading))
+                if (!loader.HasParents && (loader.IsLoadInProgress || loader.IsUnloading))
                 {
-                    loader.UnloadAsync(true, () =>
-                    {
-                        if (loader.TotalParentRefCount <= 0 && !loader.IsLoadInProgress)
-                        {
-                            RemoveLoader(loader);
-                        }
-                    });
-                }
-                else
-                {
-                    loader.Unload(unloadAllLoadedObjects);
-                    if (unloadAllLoadedObjects)
-                    {
-                        RemoveLoader(loader);
-                    }
+                    UnloadGroup(assetBundlePath, group, unloadAllLoadedObjects, null);
+                    return;
                 }
             }
+            foreach (var loader in group) UnloadUnreferenced(loader, unloadAllLoadedObjects);
+        }
+
+        private void UnloadUnreferenced(AssetBundleLoader loader, bool unloadAll)
+        {
+            if (loader == null || loader.HasParents) return;
+            if (unloadAll && (loader.IsLoadInProgress || loader.IsUnloading))
+            {
+                UnloadAfterCompletion(loader);
+                return;
+            }
+            loader.Unload(unloadAll);
+            if (unloadAll) RemoveLoader(loader);
+        }
+
+        private void UnloadAfterCompletion(AssetBundleLoader loader)
+        {
+            loader.UnloadAsync(true, () =>
+            {
+                if (!loader.HasParents && !loader.IsLoadInProgress) RemoveLoader(loader);
+            });
         }
 
         /// <summary>
@@ -227,26 +212,10 @@ namespace F8Framework.Core
             if (loader == null)
                 return;
 
-            if (assetBundleLoaders.ContainsValue(loader))
-            {
-                List<string> keys = new List<string>();
-                foreach (var kv in assetBundleLoaders)
-                {
-                    if (kv.Value == loader)
-                    {
-                        keys.Add(kv.Key);
-                    }
-                }
-
-                foreach (string key in keys)
-                {
-                    Unload(key, unloadAllLoadedObjects);
-                }
-            }
+            if (assetBundleLoaders.TryGetValue(loader.AssetBundlePath, out var current) && ReferenceEquals(loader, current))
+                Unload(loader.AssetBundlePath, unloadAllLoadedObjects);
             else
-            {
                 loader.Clear(unloadAllLoadedObjects);
-            }
         }
 
         /// <summary>
@@ -296,23 +265,33 @@ namespace F8Framework.Core
             bool unloadAllLoadedObjects = false,
             AssetBundleLoader.OnUnloadFinished callback = null
         ){
-            List<AssetBundleLoader> bundleLoaders = GetRelatedLoaders(assetBundlePath);
-            if (bundleLoaders.Count == 0)
+            var group = ReleaseGroup(assetBundlePath);
+            if (group.Count != 0 && !group[0].IsParentBundle(assetBundlePath))
             {
-                // 已经释放的同一路径再次请求卸载时，等待正在进行的操作。
-                if (!string.IsNullOrEmpty(assetBundlePath) && assetBundleLoaders.TryGetValue(assetBundlePath, out var pending)
-                    && pending.IsUnloadCalled && pending.TotalParentRefCount == 0)
-                    pending.UnloadAsync(unloadAllLoadedObjects, callback);
-                else callback?.Invoke();
+                UnloadGroup(assetBundlePath, group, unloadAllLoadedObjects, callback);
                 return;
             }
 
-            foreach (var loader in bundleLoaders)
+            if (group.Count == 0 && !string.IsNullOrEmpty(assetBundlePath) &&
+                unloadingGroups.TryGetValue(assetBundlePath, out var pending))
             {
-                loader.RemoveParentBundle(assetBundlePath);
-                if (!loader.IsParentBundle(assetBundlePath)) loader.RemoveDependentNames(assetBundlePath);
+                UnloadTargets(pending, unloadAllLoadedObjects, callback);
+                return;
             }
-            UnloadTargets(bundleLoaders, unloadAllLoadedObjects, callback);
+            callback?.Invoke();
+        }
+
+        private void UnloadGroup(string path, List<AssetBundleLoader> group, bool unloadAll,
+            AssetBundleLoader.OnUnloadFinished callback)
+        {
+            unloadingGroups[path] = group;
+            UnloadTargets(group, unloadAll, () =>
+            {
+                // 回调可以重新获取和释放同一路径，只移除本轮登记的组。
+                if (unloadingGroups.TryGetValue(path, out var current) && ReferenceEquals(current, group))
+                    unloadingGroups.Remove(path);
+                callback?.Invoke();
+            });
         }
 
         /// <summary>
@@ -334,26 +313,10 @@ namespace F8Framework.Core
                 return;
             }
 
-            if (assetBundleLoaders.ContainsValue(loader))
-            {
-                List<string> keys = new List<string>();
-                foreach (var kv in assetBundleLoaders)
-                {
-                    if (kv.Value == loader)
-                    {
-                        keys.Add(kv.Key);
-                    }
-                }
-
-                foreach (string key in keys)
-                {
-                    UnloadAsync(key, unloadAllLoadedObjects, callback);
-                }
-            }
+            if (assetBundleLoaders.TryGetValue(loader.AssetBundlePath, out var current) && ReferenceEquals(loader, current))
+                UnloadAsync(loader.AssetBundlePath, unloadAllLoadedObjects, callback);
             else
-            {
                 loader.UnloadAsync(unloadAllLoadedObjects, callback);
-            }
         }
 
         /// <summary>
@@ -392,9 +355,8 @@ namespace F8Framework.Core
             if (keys.Count <= 0 && ab != null)
             {
                 AsyncOperation op = ab.UnloadAsync(unloadAllLoadedObjects);
-                if (op != null && callback != null)
-                    op.completed +=
-                        (op) => callback();
+                if (op == null) callback?.Invoke();
+                else if (callback != null) op.completed += _ => callback();
             }
         }
 
@@ -404,31 +366,8 @@ namespace F8Framework.Core
         /// <param name="unloadAllLoadedObjects">完全卸载。</param>
         public void UnloadUnused(bool unloadAllLoadedObjects = true)
         {
-            List<AssetBundleLoader> bundleLoaders = new List<AssetBundleLoader>(assetBundleLoaders.Values);
-            foreach (AssetBundleLoader loader in bundleLoaders)
-            {
-                if (loader == null || loader.TotalParentRefCount > 0)
-                    continue;
-
-                if (unloadAllLoadedObjects && (loader.IsLoadInProgress || loader.IsUnloading))
-                {
-                    loader.UnloadAsync(true, () =>
-                    {
-                        if (loader.TotalParentRefCount <= 0 && !loader.IsLoadInProgress)
-                        {
-                            RemoveLoader(loader);
-                        }
-                    });
-                }
-                else
-                {
-                    loader.Unload(unloadAllLoadedObjects);
-                    if (unloadAllLoadedObjects)
-                    {
-                        RemoveLoader(loader);
-                    }
-                }
-            }
+            foreach (var loader in new List<AssetBundleLoader>(assetBundleLoaders.Values))
+                UnloadUnreferenced(loader, unloadAllLoadedObjects);
         }
 
         /// <summary>
@@ -443,7 +382,7 @@ namespace F8Framework.Core
             List<AssetBundleLoader> unloadTargets = new List<AssetBundleLoader>();
             foreach (AssetBundleLoader loader in assetBundleLoaders.Values)
             {
-                if (loader != null && loader.TotalParentRefCount <= 0)
+                if (loader != null && !loader.HasParents)
                 {
                     unloadTargets.Add(loader);
                 }
@@ -462,7 +401,7 @@ namespace F8Framework.Core
             }
             foreach (var loader in targets)
             {
-                if (loader.TotalParentRefCount > 0)
+                if (loader.HasParents)
                 {
                     if (--remaining == 0) callback?.Invoke();
                     continue;
@@ -518,31 +457,7 @@ namespace F8Framework.Core
         public T GetAssetObject<T>(string assetBundlePath, string assetPath, string subAssetName, out AssetBundleLoader loader)
             where T : Object
         {
-            if (assetBundleLoaders.TryGetValue(assetBundlePath, out AssetBundleLoader loader2))
-            {
-                if (loader2 != null &&
-                    loader2.IsLoadFinished &&
-                    loader2.IsExpandFinished)
-                {
-                    loader = loader2;
-                    if (subAssetName.IsNullOrEmpty())
-                    {
-                        if (loader2.TryGetAsset(assetPath, out Object asset))
-                        {
-                            return asset as T;
-                        }
-                    }
-                    else
-                    {
-                        if (loader2.TryGetAsset(subAssetName, out Object subAsset))
-                        {
-                            return subAsset as T;
-                        }
-                    }
-                }
-            }
-            loader = null;
-            return null;
+            return GetAssetObject(assetBundlePath, assetPath, typeof(T), subAssetName, out loader) as T;
         }
 
         /// <summary>
@@ -556,29 +471,9 @@ namespace F8Framework.Core
         /// <returns>找到的资产对象。</returns>
         public Object GetAssetObject(string assetBundlePath, string assetPath, System.Type assetType, string subAssetName, out AssetBundleLoader loader)
         {
-            if (assetBundleLoaders.TryGetValue(assetBundlePath, out AssetBundleLoader loader2))
-            {
-                if (loader2 != null &&
-                    loader2.IsLoadFinished &&
-                    loader2.IsExpandFinished)
-                {
-                    loader = loader2;
-                    if (subAssetName.IsNullOrEmpty())
-                    {
-                        if (loader2.TryGetAsset(assetPath, out Object asset))
-                        {
-                            return assetType == null || assetType.IsInstanceOfType(asset) ? asset : null;
-                        }
-                    }
-                    else
-                    {
-                        if (loader2.TryGetAsset(subAssetName, out Object subAsset))
-                        {
-                            return assetType == null || assetType.IsInstanceOfType(subAsset) ? subAsset : null;
-                        }
-                    }
-                }
-            }
+            if (assetBundleLoaders.TryGetValue(assetBundlePath, out loader) && loader != null &&
+                loader.IsLoadFinished && !loader.IsUnloading)
+                return loader.FindAsset(assetPath, assetType, subAssetName);
             loader = null;
             return null;
         }
@@ -638,20 +533,11 @@ namespace F8Framework.Core
         /// <returns>加载进度。</returns>
         public float GetExpandProgress()
         {
-            float allProgress = 0f;
-            int cnt = assetBundleLoaders.Values.Count;
-            if (cnt == 0)
-            {
-                return -1f;
-            }
-
-            foreach (AssetBundleLoader loader in assetBundleLoaders.Values)
-            {
-                allProgress += loader.ExpandProgress;
-            }
-
-            float average = allProgress / cnt;
-            return average;
+            if (groups.Count == 0) return -1f;
+            // 只有作为入口加载的包才发起资源展开，纯依赖包不会有展开进度。
+            float progress = 0f;
+            foreach (var group in groups.Values) progress += group[0].ExpandProgress;
+            return progress / groups.Count;
         }
 
         /// <summary>
@@ -662,32 +548,16 @@ namespace F8Framework.Core
         /// <returns>卸载进度。</returns>
         public float GetUnloadProgress()
         {
-            int cnt = assetBundleLoaders.Values.Count;
-            if (cnt == 0)
+            if (assetBundleLoaders.Count == 0) return -1f;
+            int count = 0;
+            float progress = 0f;
+            foreach (var loader in assetBundleLoaders.Values)
             {
-                return -1f;
+                if (!loader.IsUnloadCalled) continue;
+                count++;
+                progress += loader.UnloadProgress;
             }
-
-            float allProgress = 0f;
-            bool hasUnloadLoader = false;
-            foreach (AssetBundleLoader loader in assetBundleLoaders.Values)
-            {
-                if (loader.IsUnloadCalled)
-                {
-                    hasUnloadLoader = true;
-                    allProgress += loader.UnloadProgress;
-                }
-            }
-
-            if (hasUnloadLoader)
-            {
-                float average = allProgress / cnt;
-                return average;
-            }
-            else
-            {
-                return 1f;
-            }
+            return count == 0 ? 1f : progress / count;
         }
 
         /// <summary>
@@ -724,20 +594,8 @@ namespace F8Framework.Core
         /// <returns>加载进度。</returns>
         public float GetExpandProgress(string assetBundlePath)
         {
-            List<AssetBundleLoader> bundleLoaders = GetRelatedLoaders(assetBundlePath);
-            if (bundleLoaders.Count == 0)
-            {
-                return -1f;
-            }
-
-            float allProgress = 0f;
-            foreach (AssetBundleLoader loader in bundleLoaders)
-            {
-                allProgress += loader.ExpandProgress;
-            }
-
-            float average = allProgress / bundleLoaders.Count;
-            return average;
+            var group = GetRelatedLoaders(assetBundlePath);
+            return group.Count == 0 ? -1f : group[0].ExpandProgress;
         }
 
         /// <summary>
@@ -749,33 +607,19 @@ namespace F8Framework.Core
         /// <returns>卸载进度。</returns>
         public float GetUnloadProgress(string assetBundlePath)
         {
-            List<AssetBundleLoader> bundleLoaders = GetRelatedLoaders(assetBundlePath);
-            int cnt = bundleLoaders.Count;
-            if (cnt == 0)
-            {
-                return -1f;
-            }
+            if (string.IsNullOrEmpty(assetBundlePath)) return -1f;
+            if (!unloadingGroups.TryGetValue(assetBundlePath, out var group))
+                return assetBundleLoaders.ContainsKey(assetBundlePath) ? 1f : -1f;
 
-            float allProgress = 0f;
-            bool hasUnloadLoader = false;
-            foreach (AssetBundleLoader loader in bundleLoaders)
+            int count = 0;
+            float progress = 0f;
+            foreach (var loader in group)
             {
-                if (loader.IsUnloadCalled)
-                {
-                    hasUnloadLoader = true;
-                    allProgress += loader.UnloadProgress;
-                }
+                if (!loader.IsUnloadCalled) continue;
+                count++;
+                progress += loader.UnloadProgress;
             }
-
-            if (hasUnloadLoader)
-            {
-                float average = allProgress / cnt;
-                return average;
-            }
-            else
-            {
-                return 1f;
-            }
+            return count == 0 ? 1f : progress / count;
         }
 
         /// <summary>
@@ -809,17 +653,9 @@ namespace F8Framework.Core
         /// </returns>
         public bool IsExpandFinished()
         {
-            bool allLoaderFinished = true;
-            foreach (AssetBundleLoader loader in assetBundleLoaders.Values)
-            {
-                if (!loader.IsExpandFinished)
-                {
-                    allLoaderFinished = false;
-                    break;
-                }
-            }
-
-            return allLoaderFinished;
+            foreach (var group in groups.Values)
+                if (!group[0].IsExpandFinished) return false;
+            return true;
         }
 
         /// <summary>
@@ -831,17 +667,10 @@ namespace F8Framework.Core
         /// </returns>
         public bool IsUnloadFinished()
         {
-            bool allLoaderFinished = true;
-            foreach (AssetBundleLoader loader in assetBundleLoaders.Values)
-            {
-                if (loader.IsUnloadFinished)
-                {
-                    allLoaderFinished = false;
-                    break;
-                }
-            }
-
-            return allLoaderFinished;
+            if (unloadingGroups.Count != 0) return false;
+            foreach (var loader in assetBundleLoaders.Values)
+                if (loader.IsUnloadCalled && !loader.IsUnloadFinished) return false;
+            return true;
         }
 
         /// <summary>
@@ -881,21 +710,8 @@ namespace F8Framework.Core
         /// </returns>
         public bool IsExpandFinished(string assetBundlePath)
         {
-            List<AssetBundleLoader> bundleLoaders = GetRelatedLoaders(assetBundlePath);
-            if (bundleLoaders.Count == 0)
-                return false;
-
-            bool allLoaderFinished = true;
-            foreach (AssetBundleLoader loader in bundleLoaders)
-            {
-                if (!loader.IsExpandFinished)
-                {
-                    allLoaderFinished = false;
-                    break;
-                }
-            }
-
-            return allLoaderFinished;
+            var group = GetRelatedLoaders(assetBundlePath);
+            return group.Count != 0 && group[0].IsExpandFinished;
         }
 
         /// <summary>
@@ -908,21 +724,10 @@ namespace F8Framework.Core
         /// </returns>
         public bool IsUnloadFinished(string assetBundlePath)
         {
-            List<AssetBundleLoader> bundleLoaders = GetRelatedLoaders(assetBundlePath);
-            if (bundleLoaders.Count == 0)
-                return true;
-
-            bool allLoaderFinished = true;
-            foreach (AssetBundleLoader loader in bundleLoaders)
-            {
-                if (loader.IsUnloadFinished)
-                {
-                    allLoaderFinished = false;
-                    break;
-                }
-            }
-
-            return allLoaderFinished;
+            if (string.IsNullOrEmpty(assetBundlePath)) return true;
+            if (unloadingGroups.ContainsKey(assetBundlePath)) return false;
+            return !assetBundleLoaders.TryGetValue(assetBundlePath, out var loader) ||
+                   !loader.IsUnloadCalled || loader.IsUnloadFinished;
         }
 
         /// <summary>
@@ -1014,66 +819,101 @@ namespace F8Framework.Core
             return default(Hash128);
         }
         
-        private List<AssetBundleLoader> GetRelatedLoaders(string assetBundlePath)
+        private AssetBundleLoader GetOrCreate(string path)
         {
-            List<AssetBundleLoader> result = new List<AssetBundleLoader>();
-            if (string.IsNullOrEmpty(assetBundlePath)) return result;
+            if (assetBundleLoaders.TryGetValue(path, out var loader)) return loader;
+            loader = new AssetBundleLoader();
+            loader.Init(path);
+            loader.ScheduleUpdate = Track;
+            assetBundleLoaders.Add(path, loader);
+            return loader;
+        }
 
-            foreach (AssetBundleLoader loader in assetBundleLoaders.Values)
+        private List<AssetBundleLoader> AcquireGroup(AssetManager.AssetInfo info)
+        {
+            string path = info.AssetBundlePath;
+            if (!groups.TryGetValue(path, out var group))
             {
-                if (loader.IsParentBundle(assetBundlePath))
+                var dependencies = GetDependenciedAssetBundles(info.AbName);
+                var main = GetOrCreate(path);
+                group = new List<AssetBundleLoader>(dependencies.Length + 1) { main };
+                main.dependentNames.Clear();
+                main.AddDependentNames(path);
+                // 显式远程加载和强制远程加载应使用同一来源。固定主包本次解析出的根地址。
+                string remoteRoot = FileTools.IsLegalHTTPURI(path) && !string.IsNullOrEmpty(info.AbName) &&
+                                    path.EndsWith(info.AbName, StringComparison.Ordinal)
+                    ? path.Substring(0, path.Length - info.AbName.Length) : null;
+                foreach (string name in dependencies)
                 {
-                    result.Add(loader);
+                    string dependency = remoteRoot == null ? GetAssetBundlePathByAbName(name) : remoteRoot + name;
+                    if (main.dependentNames.ContainsKey(dependency)) continue;
+                    group.Add(GetOrCreate(dependency));
+                    main.AddDependentNames(dependency);
                 }
+                groups.Add(path, group);
             }
-            return result;
+            foreach (var loader in group) loader.AddParentBundle(path);
+            return group;
+        }
+
+        private List<AssetBundleLoader> GetRelatedLoaders(string path)
+        {
+            return !string.IsNullOrEmpty(path) && groups.TryGetValue(path, out var group) ? group : EmptyGroup;
+        }
+
+        private List<AssetBundleLoader> ReleaseGroup(string path)
+        {
+            var group = GetRelatedLoaders(path);
+            if (group.Count == 0) return group;
+            var main = group[0];
+            // 只比较这个根包的直接引用。作为其他包依赖时持有的引用彼此独立。
+            if (main.HandleReferences > 0 && main.GetParentBundleRefCount(path) <= main.HandleReferences)
+                return EmptyGroup;
+            foreach (var loader in group) loader.RemoveParentBundle(path);
+            if (!group[0].IsParentBundle(path)) groups.Remove(path);
+            return group;
         }
 
         private void RemoveLoader(AssetBundleLoader loader)
         {
-            if (loader == null)
-                return;
-
-            List<string> keys = new List<string>();
-            foreach (var kv in assetBundleLoaders)
-            {
-                if (kv.Value == loader)
-                {
-                    keys.Add(kv.Key);
-                }
-            }
-
-            foreach (string key in keys)
-            {
-                assetBundleLoaders.Remove(key);
-            }
+            if (assetBundleLoaders.TryGetValue(loader.AssetBundlePath, out var current) && ReferenceEquals(current, loader))
+                assetBundleLoaders.Remove(loader.AssetBundlePath);
+            active.Remove(loader);
+            loader.ScheduleUpdate = null;
         }
 
         private void Clear()
         {
-            foreach (var loader in assetBundleLoaders.Values)
+            var snapshot = new List<AssetBundleLoader>(assetBundleLoaders.Values);
+            groups.Clear();
+            unloadingGroups.Clear();
+            active.Clear();
+            assetBundleLoaders.Clear();
+            foreach (var loader in snapshot)
             {
+                loader.ScheduleUpdate = null;
                 loader.Clear(true);
             }
-
-            assetBundleLoaders.Clear();
         }
 
         public static AssetBundleCreateRequest GetLoadFromAssetBundleDownloadRequest(DownloadRequest request)
         {
+            var bytes = request?.DownloadedFileBytes;
+            if (bytes == null || bytes.Length == 0) return null;
             AssetBundleCreateRequest assetBundleCreateRequest = null;
             int offsetValue = F8GamePrefs.GetInt(nameof(F8GameConfig.AssetBundleOffset));
             int xorKey = F8GamePrefs.GetInt(nameof(F8GameConfig.AssetBundleXorKey));
             if (offsetValue != 0)
             {
-                byte[] data = new byte[request.DownloadedFileBytes.Length - offsetValue];
-                Buffer.BlockCopy(request.DownloadedFileBytes, offsetValue, data, 0, data.Length);
+                if (offsetValue < 0 || offsetValue >= bytes.Length) return null;
+                byte[] data = new byte[bytes.Length - offsetValue];
+                Buffer.BlockCopy(bytes, offsetValue, data, 0, data.Length);
                 assetBundleCreateRequest = AssetBundle.LoadFromMemoryAsync(data);
             }
             else if (xorKey != 0)
             {
-                byte[] data = new byte[request.DownloadedFileBytes.Length];
-                Buffer.BlockCopy(request.DownloadedFileBytes, 0, data, 0, data.Length);
+                byte[] data = new byte[bytes.Length];
+                Buffer.BlockCopy(bytes, 0, data, 0, data.Length);
                 for (int i = 0; i < data.Length; i++) data[i] ^= (byte)xorKey;
                 assetBundleCreateRequest = AssetBundle.LoadFromMemoryAsync(data);
             }
@@ -1181,16 +1021,24 @@ namespace F8Framework.Core
                     xorKey != 0 || offsetValue != 0 ?
                     DownloadRequest.DownloadType.FILE :
                     DownloadRequest.DownloadType.ASSET_BUNDLE);
-                yield return assetBundleDownloadRequest.SendAssetBundleDownloadRequestCoroutine(manifestPath);
-                if (assetBundleDownloadRequest.DownloadedAssetBundle)
+                AssetBundle bundle = null;
+                try
                 {
-                    manifest = assetBundleDownloadRequest.DownloadedAssetBundle.LoadAsset<AssetBundleManifest>("AssetBundleManifest");
-                    manifest.GetAllAssetBundles();
-                    assetBundleDownloadRequest.DownloadedAssetBundle.Unload(false);
+                    yield return assetBundleDownloadRequest.SendAssetBundleDownloadRequestCoroutine(manifestPath);
+                    bundle = assetBundleDownloadRequest.DownloadedAssetBundle;
+                    var next = bundle != null ? bundle.LoadAsset<AssetBundleManifest>("AssetBundleManifest") : null;
+                    if (next == null)
+                    {
+                        LogF8.LogError("AssetBundle清单加载失败：" + manifestPath);
+                        yield break;
+                    }
+                    next.GetAllAssetBundles();
+                    manifest = next;
                 }
-                else
+                finally
                 {
-                    LogF8.LogError("AssetBundle清单加载失败：" + manifestPath);
+                    if (bundle != null) bundle.Unload(false);
+                    assetBundleDownloadRequest.Dispose();
                 }
             }
             else
@@ -1216,14 +1064,20 @@ namespace F8Framework.Core
         {
         }
         
+        private void Track(AssetBundleLoader loader) => active.Add(loader);
+
         public void OnUpdate()
         {
-            assetBundleLoadersList.Clear();
-            assetBundleLoadersList.AddRange(assetBundleLoaders.Values);
-            for (int i = 0; i < assetBundleLoadersList.Count; i++)
+            if (active.Count == 0) return;
+            // 回调可开启新请求或移除旧包。只对本帧开始时仍需轮询的加载器做快照。
+            updateSnapshot.Clear();
+            foreach (var loader in active) updateSnapshot.Add(loader);
+            foreach (var loader in updateSnapshot)
             {
-                assetBundleLoadersList[i]?.OnUpdate();
+                loader.OnUpdate();
+                if (!loader.NeedsUpdate) active.Remove(loader);
             }
+            updateSnapshot.Clear();
         }
 
         public void OnLateUpdate()

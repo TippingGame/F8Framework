@@ -61,6 +61,47 @@ Method 2: Unity → Menu Bar → Window → Package Manager → "+" → Add Pack
    ![image](https://tippinggame-1257018413.cos.ap-guangzhou.myqcloud.com/TippingGame/AssetManager/ui_1761979618779.png)
 7. If no errors occur, you're ready to go!
 
+### Per-request asset handles
+
+Use `FF8.Asset.LoadHandleAsync<T>` for independent results when several assets share a bundle or different sources use the same name. Each [AssetHandle<T>](../../Runtime/AssetManager/AssetHandle.cs) owns one reference. The original loading APIs remain available.
+
+```csharp
+IEnumerator ReadVersion()
+{
+    using (var request = FF8.Asset.LoadHandleAsync<TextAsset>("GameVersion"))
+    {
+        yield return request;
+        if (request.IsSuccess) Debug.Log(request.Result.text);
+        else if (!request.IsReleased) Debug.LogError(request.Error);
+    }
+}
+```
+
+Use `LoadHandle<T>` for synchronous reads. Both forms support `subAssetName`, `mode` and overloads taking a runtime `Type`. Use `LoadAllHandle<T>` or `LoadSubHandle<T>` and their `Async` variants for independent dictionary snapshots. Unity objects in those dictionaries are shared. Scenes and directories keep their existing APIs.
+
+Call on the Unity main thread. Either `await request` or `yield return request`, then check `IsSuccess` before reading `Result`. A callback can run immediately on a cache hit. Failed or empty typed reads return their reference automatically and expose `Error`. Early release ends this handle's wait and notifies observers once with status `Released`. Shared reads finish normally. Release each handle directly. Unloading by name cannot release a handle's protected reference. `Dispose()` and `Release()` allow zero-reference caching. Keep the handle alive while instances use the asset, and use `Release(true)` when the final owner can unload the objects. See [tests and performance measurements](PlayMode/README.md).
+
+### Remote AssetBundles
+
+For local testing, serve the correct platform build from `Builds` with `http-server . -a 127.0.0.1 --cors -p 6789 -c-1`. Disable editor direct loading and configure the root address before the framework loads the bundle manifest. The explicit remote route downloads the main bundle and dependencies from the same root. For the automated loopback tests, see [F8Remote](PlayMode/README.md).
+
+```csharp
+GameConfig.SetAssetRemoteBaseAddressGetter(() => "http://127.0.0.1:6789");
+```
+
+```csharp
+IEnumerator ReadRemoteSprite()
+{
+    using (var request = FF8.Asset.LoadHandleAsync<Sprite>("PackForest01",
+        subAssetName: "PackForest01_12", mode: AssetManager.AssetAccessMode.REMOTE_ASSET_BUNDLE))
+    {
+        yield return request;
+        if (request.IsSuccess) Debug.Log(request.Result.name);
+        else if (!request.IsReleased) Debug.LogError(request.Error);
+    }
+}
+```
+
 ### Code Examples
 ```C#
 IEnumerator Start()
@@ -81,11 +122,6 @@ IEnumerator Start()
 
     // Load sub-assets (e.g., Sprite images using Multiple mode)
     Sprite sprite = FF8.Asset.Load<Sprite>("PackForest01", "PackForest01_12");
-
-    // Force remote loading mode, requires configuring remote resource address in F5 packaging tool
-    Sprite remoteSprite = FF8.Asset.Load<Sprite>("PackForest01", "PackForest01_12",
-        AssetManager.AssetAccessMode.REMOTE_ASSET_BUNDLE);
-
 
     /*========== 2. Asynchronous Loading ==========*/
 

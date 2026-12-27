@@ -14,6 +14,10 @@ namespace F8Framework.Core
         private DownloadType type;
         private UnityWebRequest uwr;
         private AssetBundleCreateRequest assetBundleLoadRequest;
+        private bool decodingStarted;
+
+        internal string DownloadError => uwr?.error;
+        private bool Succeeded => uwr != null && uwr.result == UnityWebRequest.Result.Success;
         
         public enum DownloadType : byte
         {
@@ -91,6 +95,8 @@ namespace F8Framework.Core
 
         private void SendAssetBundleDownloadRequest(string uri, Hash128 hash = default, uint crc = 0U)
         {
+            Dispose();
+            decodingStarted = false;
             try
             {
                 if (FileTools.IsLegalURI(uri))
@@ -121,48 +127,18 @@ namespace F8Framework.Core
         
         public IEnumerator SendAssetBundleDownloadRequestCoroutine(string uri, Hash128 hash = default, uint crc = 0U)
         {
-            if (!FileTools.IsLegalURI(uri))
+            if (F8GamePrefs.GetBool(nameof(F8GameConfig.ForceRemoteAssetBundle))) hash = default;
+            SendAssetBundleDownloadRequest(uri, hash, crc);
+            if (uwr == null) yield break;
+            while (!IsFinished) yield return null;
+            if (!Succeeded)
             {
-                LogF8.LogError($"无法为uri：{uri}资产捆绑包下载请求。无效的URI。");
+                LogF8.LogError($"无法对 URI：{uri} 发起资源包下载请求。错误：{DownloadError}");
                 LoadFail();
                 yield break;
             }
 
-            try
-            {
-                if (type == DownloadType.FILE)
-                {
-                    uwr = new UnityWebRequest(uri, UnityWebRequest.kHttpVerbGET, new DownloadHandlerBuffer(), null);
-                }
-                else if (type == DownloadType.ASSET_BUNDLE)
-                {
-                    if (hash == default || F8GamePrefs.GetBool(nameof(F8GameConfig.ForceRemoteAssetBundle)))
-                        uwr = UnityWebRequestAssetBundle.GetAssetBundle(uri, crc);
-                    else
-                        uwr = UnityWebRequestAssetBundle.GetAssetBundle(uri, hash, crc);
-                }
-            }
-            catch (Exception e)
-            {
-                LogF8.LogError($"无法创建 UnityWebRequest，URI：{uri}。异常：{e.Message}");
-                LoadFail();
-                yield break;
-            }
-
-            // 请求完成后检查是否有错误
-            yield return uwr.SendWebRequest();
-            
-            if (uwr.result != UnityWebRequest.Result.Success)
-            {
-                LogF8.LogError($"无法对 URI：{uri} 发起资源包下载请求。错误：{uwr.error}");
-                LoadFail();
-            }
-            
-            if (type == DownloadType.FILE)
-            {
-                assetBundleLoadRequest = AssetBundleManager.GetLoadFromAssetBundleDownloadRequest(this);
-                yield return assetBundleLoadRequest;
-            }
+            while (!IsFinishedAssetBundleLoadRequest) yield return null;
         }
         
         private void LoadFail()
@@ -193,21 +169,26 @@ namespace F8Framework.Core
         {
             get
             {
-                if (type == DownloadType.FILE)
+                if (!IsFinished) return false;
+                // 404、断开和取消都属于终态，不能把 HTTP 错误正文传给 Unity 解包。
+                if (!Succeeded || type != DownloadType.FILE) return true;
+                if (!decodingStarted)
                 {
-                    if (assetBundleLoadRequest == null)
-                    {
-                        assetBundleLoadRequest = AssetBundleManager.GetLoadFromAssetBundleDownloadRequest(this);
-                        return false;
-                    }
-                    return IsFinished && assetBundleLoadRequest.isDone;
+                    decodingStarted = true;
+                    assetBundleLoadRequest = AssetBundleManager.GetLoadFromAssetBundleDownloadRequest(this);
                 }
-                else
-                {
-                    return IsFinished;
-                }
+                return assetBundleLoadRequest == null || assetBundleLoadRequest.isDone;
             }
         }
+
+        // 关闭后管理器不再轮询。尚未提交到 Unity 的下载可取消，已提交的解包需要等待。
+        internal void FinishOnShutdown(Action finish)
+        {
+            if (!IsFinished) Dispose();
+            if (IsFinishedAssetBundleLoadRequest) finish();
+            else assetBundleLoadRequest.completed += _ => finish();
+        }
+
         /// <summary>
         /// 请求的下载进度。
         /// </summary>
@@ -269,11 +250,11 @@ namespace F8Framework.Core
                 if (!IsFinished)
                     return null;
                 
-                if (uwr == null) return null;
-                
+                if (!Succeeded) return null;
+
                 if (type == DownloadType.FILE)
                 {
-                    if (!assetBundleLoadRequest.isDone) return null;
+                    if (assetBundleLoadRequest == null || !assetBundleLoadRequest.isDone) return null;
                     if (assetBundleLoadRequest.assetBundle)
                         return assetBundleLoadRequest.assetBundle;
                 }

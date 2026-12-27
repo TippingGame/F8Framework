@@ -139,12 +139,13 @@ namespace F8Framework.Core
         
         public static bool GetBool(string key, bool defaultValue = false)
         {
-            var config = GetConfig();
-            var entry = config.entries.Find(e => e.key == key);
-            
-            if (entry != null && entry.valueType == F8GameConfig.ConfigEntry.ValueType.Bool)
+            // 资源路由会频繁读取开关，避免为 List.Find 创建捕获 key 的闭包。
+            var entries = GetConfig().entries;
+            for (int i = 0; i < entries.Count; i++)
             {
-                return entry.boolValue;
+                var entry = entries[i];
+                if (entry == null || entry.key != key) continue;
+                return entry.valueType == F8GameConfig.ConfigEntry.ValueType.Bool ? entry.boolValue : defaultValue;
             }
             return defaultValue;
         }

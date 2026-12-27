@@ -57,6 +57,56 @@
    ![image](https://tippinggame-1257018413.cos.ap-guangzhou.myqcloud.com/TippingGame/AssetManager/ui_1761979618779.png)
 7. 假如没有报错，就可以愉快地使用了
 
+### 独立资源句柄
+
+同一个包内并发读取多个资源，或不同系统持有同名资源时，可使用 `FF8.Asset.LoadHandleAsync<T>`。每次请求返回独立的 [AssetHandle<T>](../../Runtime/AssetManager/AssetHandle.cs)，共享底层读取，单独保存结果、错误和释放状态。原有 `Load` 和 `LoadAsync` 仍可继续使用。
+
+```csharp
+IEnumerator ReadVersion()
+{
+    using (var request = FF8.Asset.LoadHandleAsync<TextAsset>("GameVersion"))
+    {
+        yield return request;
+        if (request.IsSuccess) Debug.Log(request.Result.text);
+        else if (!request.IsReleased) Debug.LogError(request.Error);
+    }
+}
+```
+
+| 需要的结果 | 同步 | 异步 |
+| --- | --- | --- |
+| 单项或命名子资源 | `LoadHandle<T>` | `LoadHandleAsync<T>` |
+| 按运行时类型读取 | `LoadHandle(name, type)` | `LoadHandleAsync(name, type)` |
+| 整包或 Resources 集合 | `LoadAllHandle<T>` | `LoadAllHandleAsync<T>` |
+| 同一文件的子资产集合 | `LoadSubHandle<T>` | `LoadSubHandleAsync<T>` |
+
+- 在 Unity 主线程调用。单项读取支持 `subAssetName` 和 `mode`。集合返回独立的 `Dictionary<string, T>`，字典中的 Unity 对象仍由各请求共享。类型不匹配或筛选后没有对象时，状态为 `Failed`，自动归还引用，详情见 `Error`。
+- `await request` 得到该句柄本身。也可传入 `callback: h => { ... }` 或调用 `request.SetOnCompleted(...)`。缓存命中可能立即回调，请使用回调参数。判断 `IsSuccess` 后再读取 `Result`。进度来自底层加载器，应使用 `IsCompleted` 判断是否结束。
+- 提前 `Release()` 会立即结束这个句柄的等待并通知一次，状态为 `Released`，结果清空。底层请求会继续完成，其他持有者仍可取得结果。旧接口按名卸载只减少没有被句柄保护的引用。请使用同一个句柄释放，重复释放无效。
+- `Dispose()` 和 `using` 采用默认释放策略，允许保留零引用缓存。需要在最后一份引用归还时同时卸载对象可用 `Release(true)`。实例、材质和音频仍在使用时，请保留相应句柄直到使用结束。
+- 场景和目录仍使用原来的专用接口。测试和性能复测见[资源测试说明](PlayMode/README.md)。
+
+### 从本地 HTTP 服务加载远程包
+
+手动验证已有发布包时，在 `Builds` 目录运行 `http-server . -a 127.0.0.1 --cors -p 6789 -c-1`。先关闭编辑器直读模式，在框架加载清单前配置远程根地址。使用与本轮索引、清单一致的发布包。显式指定远程加载时，主包和依赖使用相同的远程根地址。日常回归直接执行[远程资源自测](PlayMode/README.md#远程资源与本地-http)即可，无需手动启动服务。
+
+```csharp
+GameConfig.SetAssetRemoteBaseAddressGetter(() => "http://127.0.0.1:6789");
+```
+
+```csharp
+IEnumerator ReadRemoteSprite()
+{
+    using (var request = FF8.Asset.LoadHandleAsync<Sprite>("PackForest01",
+        subAssetName: "PackForest01_12", mode: AssetManager.AssetAccessMode.REMOTE_ASSET_BUNDLE))
+    {
+        yield return request;
+        if (request.IsSuccess) Debug.Log(request.Result.name);
+        else if (!request.IsReleased) Debug.LogError(request.Error);
+    }
+}
+```
+
 ### 代码使用方法
 ```C#
 IEnumerator Start()
@@ -77,11 +127,6 @@ IEnumerator Start()
 
     // 加载子资源（如 使用 Multiple 模式的 Sprite 图片）
     Sprite sprite = FF8.Asset.Load<Sprite>("PackForest01", "PackForest01_12");
-
-    // 强制远程加载模式，需在 F5 打包工具配置远程资源地址
-    Sprite remoteSprite = FF8.Asset.Load<Sprite>("PackForest01", "PackForest01_12",
-        AssetManager.AssetAccessMode.REMOTE_ASSET_BUNDLE);
-
 
     /*========== 2. 异步加载 ==========*/
 

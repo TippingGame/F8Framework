@@ -5,6 +5,7 @@ namespace F8Framework.Core.Editor
 {
     sealed internal class ToolbarTimeSlider : BaseToolbarElement
     {
+        internal const float LabelWidth = 35;
         private const float MinTimeScale = 0f;
         private const float MaxTimeScale = 10f;
         private const string ToolbarTimeSliderKey = "CustomToolbar.ToolbarTimeSlider.Value";
@@ -17,7 +18,7 @@ namespace F8Framework.Core.Editor
 
         public override void OnInit()
         {
-            this.Width = 200;
+            this.Width = ToolbarInitializer.SliderWidth;
 
             currentTimeScale = F8EditorPrefs.GetFloat(ToolbarTimeSliderKey, 1.0f);
             Time.timeScale = currentTimeScale;
@@ -41,12 +42,12 @@ namespace F8Framework.Core.Editor
         {
             using (new EditorGUI.DisabledScope(!this.Enabled))
             {
-                EditorGUILayout.LabelField(buttonContent, GUILayout.Width(35));
+                EditorGUILayout.LabelField(buttonContent, GUILayout.Width(LabelWidth));
 
                 EditorGUI.BeginChangeCheck();
 
                 currentTimeScale = EditorGUILayout.Slider(currentTimeScale, MinTimeScale, MaxTimeScale,
-                    GUILayout.Width(this.Width - 85));
+                    GUILayout.Width(this.Width));
 
                 if (EditorGUI.EndChangeCheck())
                 {

@@ -5,6 +5,7 @@ namespace F8Framework.Core.Editor
 {
     sealed internal class ToolbarFpsSlider : BaseToolbarElement
     {
+        internal const float MaxLabelWidth = 50;
         private const int MinFpsValue = 0;
         private const int MaxFpsValue = 999;
         private const string ToolbarFpsSliderKey = "CustomToolbar.ToolbarFpsSlider.Value";
@@ -17,7 +18,7 @@ namespace F8Framework.Core.Editor
 
         public override void OnInit()
         {
-            this.Width = 200;
+            this.Width = ToolbarInitializer.SliderWidth;
             buttonContent = new GUIContent("FPS", this.Tooltip);
 
             currentFPS = F8EditorPrefs.GetInt(ToolbarFpsSliderKey, 0);
@@ -30,12 +31,12 @@ namespace F8Framework.Core.Editor
             buttonContent.text = currentFPS == MinFpsValue ? "FPS (∞)" : "FPS";
 
             EditorGUILayout.LabelField(buttonContent,
-                currentFPS == MinFpsValue ? GUILayout.Width(50) : GUILayout.Width(25));
+                GUILayout.Width(currentFPS == MinFpsValue ? MaxLabelWidth : 25));
 
             EditorGUI.BeginChangeCheck();
 
             currentFPS = Mathf.RoundToInt(EditorGUILayout.Slider(currentFPS, MinFpsValue, MaxFpsValue,
-                GUILayout.Width(this.Width - 85)));
+                GUILayout.Width(this.Width)));
 
             if (EditorGUI.EndChangeCheck())
             {

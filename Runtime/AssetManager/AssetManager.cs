@@ -13,14 +13,32 @@ namespace F8Framework.Core
     public delegate void OnAssetObject<T>(T obj) where T : Object;
     public delegate void OnAllAssetObject<TObject>(Dictionary<string, TObject> objs) where TObject : Object;
     
-    public class AssetManager : ModuleSingleton<AssetManager>, IModule
+    public partial class AssetManager : ModuleSingleton<AssetManager>, IModule
     {
         private AssetBundleManager _assetBundleManager;
 
         private ResourcesManager _resourcesManager;
         
         public const string DirSuffix = "_Directory";
+
+        // 多个资产可以来自同一个包。每个包只缓存最近的本地根目录，切换热更或分包目录时重新解析。
+        private readonly Dictionary<string, (string root, string path)> localBundlePaths =
+            new Dictionary<string, (string, string)>();
         
+        // 只跟踪尚未完成的场景转换。重复卸载共用一次原生操作和一次资源释放。
+        private sealed class SceneTransition
+        {
+            internal string Name;
+            internal SceneLoader Loading;
+            internal AsyncOperation Unloading;
+            internal bool ReleaseRequested;
+            internal bool UnloadAll;
+            internal UnloadSceneOptions Options;
+            internal AssetBundleLoader.OnUnloadFinished Callbacks;
+        }
+
+        private readonly List<SceneTransition> sceneTransitions = new List<SceneTransition>();
+
         //资产信息
         public struct AssetInfo
         {
@@ -50,6 +68,15 @@ namespace F8Framework.Core
                 AssetPath = assetPath;
                 AssetBundlePath = assetBundlePathWithoutAb + abName;
                 AbName = abName;
+            }
+
+            internal AssetInfo(string name, AssetBundleMap.AssetMapping mapping, string path)
+            {
+                AssetType = AssetTypeEnum.ASSET_BUNDLE;
+                AssetName = name;
+                AssetPath = mapping.AssetPath;
+                AssetBundlePath = path;
+                AbName = mapping.AbName;
             }
 
         }
@@ -126,23 +153,17 @@ namespace F8Framework.Core
                 return true;
             }
 
-            private T RetainAndReturn<T>(AssetInfo info, T asset) where T : Object
+            private bool TryResolveAssetPath(ref AssetInfo info, out string path)
             {
-                if (asset == null)
-                    return null;
-
-                if (info.AssetType == AssetTypeEnum.RESOURCE && info.AssetPath != null && info.AssetPath.Length > 0)
-                {
-                    ResourcesManager.Instance.Retain(info.AssetPath[0]);
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE && !string.IsNullOrEmpty(info.AssetBundlePath))
-                {
-                    AssetBundleManager.Instance.Retain(info.AssetBundlePath);
-                }
-
-                return asset;
+                path = null;
+                if (!IsLegal(ref info) || info.AssetPath?.Length == 0) return false;
+                path = info.AssetPath?[0];
+#if UNITY_EDITOR
+                if (IsEditorMode) path = GetEditorAssetPath(info, info.AssetName);
+#endif
+                return !string.IsNullOrEmpty(path);
             }
-            
+
             /// <summary>
             /// 根据提供的资产路径和访问选项推断资产类型。
             /// </summary>
@@ -152,24 +173,25 @@ namespace F8Framework.Core
             public AssetInfo GetAssetInfo(string assetName,
                 AssetAccessMode accessMode = AssetAccessMode.UNKNOWN)
             {
+                if (string.IsNullOrEmpty(assetName)) return default;
                 if (F8GamePrefs.GetBool(nameof(F8GameConfig.ForceRemoteAssetBundle)))
                 {
                     accessMode = AssetAccessMode.REMOTE_ASSET_BUNDLE;
                 }
                 
-                if (accessMode.HasFlag(AssetAccessMode.RESOURCE))
+                if ((accessMode & AssetAccessMode.RESOURCE) != 0)
                 {
                     bool showTip = !IsEditorMode;
                     
                     return GetAssetInfoFromResource(assetName, showTip);
                 }
-                else if (accessMode.HasFlag(AssetAccessMode.ASSET_BUNDLE))
+                else if ((accessMode & AssetAccessMode.ASSET_BUNDLE) != 0)
                 {
                     bool showTip = !IsEditorMode;
                     
                     return GetAssetInfoFromAssetBundle(assetName, false, showTip);
                 }
-                else if (accessMode.HasFlag(AssetAccessMode.UNKNOWN))
+                else if ((accessMode & AssetAccessMode.UNKNOWN) != 0)
                 {
                     AssetInfo r = GetAssetInfoFromAssetBundle(assetName);
                     if (!IsLegal(ref r))
@@ -187,7 +209,7 @@ namespace F8Framework.Core
                         return new AssetInfo();
                     }
                 }
-                else if (accessMode.HasFlag(AssetAccessMode.REMOTE_ASSET_BUNDLE))
+                else if ((accessMode & AssetAccessMode.REMOTE_ASSET_BUNDLE) != 0)
                 {
                     AssetInfo r = GetAssetInfoFromAssetBundle(assetName, true);
                     if (!IsLegal(ref r))
@@ -222,34 +244,7 @@ namespace F8Framework.Core
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
                 where T : Object
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = GetEditorAssetPath(info, assetName);
-                        return GetEditorCachedAsset<T>(assetPath, subAssetName);
-                    }
-#endif
-                    T o = ResourcesManager.Instance.GetAssetObject<T>(assetPath, subAssetName, out ResourcesLoader loader);
-                    return o;
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        string assetPath = GetEditorAssetPath(info, assetName);
-                        return GetEditorCachedAsset<T>(assetPath, subAssetName);
-                    }
-#endif
-                    return GetLoadedAssetBundleObject<T>(info, subAssetName);
-                }
-
-                return null;
+                return GetAssetObject(assetName, typeof(T), subAssetName, mode) as T;
             }
 
             /// <summary>
@@ -266,34 +261,18 @@ namespace F8Framework.Core
                 string subAssetName = null,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                
+                var info = GetAssetInfo(assetName, mode);
+                if (!TryResolveAssetPath(ref info, out var path)) return null;
+#if UNITY_EDITOR
+                if (IsEditorMode)
+                {
+                    var cached = GetEditorCachedAsset(path, assetType, subAssetName);
+                    if (cached != null || info.AssetType == AssetTypeEnum.ASSET_BUNDLE) return cached;
+                }
+#endif
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = GetEditorAssetPath(info, assetName);
-                        return GetEditorCachedAsset(assetPath, assetType, subAssetName);
-                    }
-#endif
-                    Object o = ResourcesManager.Instance.GetAssetObject(assetPath, assetType, subAssetName, out ResourcesLoader loader);
-                    return o;
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        string assetPath = GetEditorAssetPath(info, assetName);
-                        return GetEditorCachedAsset(assetPath, assetType, subAssetName);
-                    }
-#endif
-                    return GetLoadedAssetBundleObject(info, assetType, subAssetName);
-                }
-
-                return null;
+                    return ResourcesManager.Instance.GetAssetObject(path, assetType, subAssetName, out _);
+                return GetLoadedAssetBundleObject(info, assetType, subAssetName);
             }
 
             /// <summary>
@@ -308,39 +287,7 @@ namespace F8Framework.Core
                 string subAssetName = null,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = GetEditorAssetPath(info, assetName);
-                        return GetEditorCachedAsset<Object>(assetPath, subAssetName);
-                    }
-#endif
-                    Object o = ResourcesManager.Instance.GetAssetObject(assetPath, null, subAssetName, out ResourcesLoader loader);
-                    return o;
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        string assetPath = GetEditorAssetPath(info, assetName);
-                        return GetEditorCachedAsset<Object>(assetPath, subAssetName);
-                    }
-#endif
-                    return GetLoadedAssetBundleObject(info, null, subAssetName);
-                }
-
-                return null;
-            }
-
-            private T GetLoadedAssetBundleObject<T>(AssetInfo info, string subAssetName = null) where T : Object
-            {
-                return GetLoadedAssetBundleObject(info, typeof(T), subAssetName) as T;
+                return GetAssetObject(assetName, null, subAssetName, mode);
             }
 
             private Object GetLoadedAssetBundleObject(AssetInfo info, System.Type assetType, string subAssetName = null)
@@ -411,20 +358,29 @@ namespace F8Framework.Core
             public SceneLoader LoadSceneAsync(string assetName, LoadSceneParameters loadSceneParams, bool allowSceneActivation = true,
                 OnSceneObject callback = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
+                string path = assetName;
+                bool editor = IsEditorMode;
 #if UNITY_EDITOR
-                if (IsEditorMode)
+                if (editor)
                 {
-                    AssetInfo info = GetAssetInfo(assetName, mode);
-                    if (!IsLegal(ref info))
-                        return null;
+                    var info = GetAssetInfo(assetName, mode);
+                    if (!TryResolveAssetPath(ref info, out path)) return null;
                     Load(assetName, null, mode);
-                    assetName = GetEditorAssetPath(info, assetName);
-                    var sceneLoader = new SceneLoader(true);
-                    return sceneLoader.LoadAsync(assetName, loadSceneParams, allowSceneActivation, callback, mode);
                 }
 #endif
-                var sceneLoader2 = new SceneLoader(false);
-                return sceneLoader2.LoadAsync(assetName, loadSceneParams, allowSceneActivation, callback, mode);
+                var loader = new SceneLoader(editor);
+                loader.LoadAsync(path, loadSceneParams, allowSceneActivation, callback, mode);
+                if (loader.IsCompleted || loadSceneParams.loadSceneMode != LoadSceneMode.Additive) return loader;
+
+                var transition = new SceneTransition { Name = assetName, Loading = loader };
+                sceneTransitions.Add(transition);
+                loader.SetOnCompleted(() =>
+                {
+                    if (!transition.ReleaseRequested) sceneTransitions.Remove(transition);
+                    else if (sceneTransitions.Contains(transition))
+                        BeginSceneUnload(transition, loader.SceneObject);
+                });
+                return loader;
             }
             
             public SceneLoader LoadSceneAsync(string assetName, LoadSceneMode loadSceneMode = LoadSceneMode.Single, bool allowSceneActivation = true,
@@ -441,7 +397,7 @@ namespace F8Framework.Core
             /// <param name="options">场景卸载选项。</param>
             /// <param name="mode">访问模式。</param>
             /// <param name="callback">卸载完成回调。</param>
-            /// <returns>卸载操作句柄。</returns>
+            /// <returns>原生卸载句柄。若附加场景仍在加载，先返回 null，请通过回调等待卸载完成。</returns>
             public AsyncOperation UnloadScene(
                 string assetName,
                 bool unloadAllLoadedObjects = false,
@@ -449,55 +405,65 @@ namespace F8Framework.Core
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN,
                 AssetBundleLoader.OnUnloadFinished callback = null)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
+                foreach (var pending in sceneTransitions)
                 {
+                    if (pending.Name != assetName) continue;
+                    pending.ReleaseRequested = true;
+                    pending.UnloadAll |= unloadAllLoadedObjects;
+                    pending.Options |= options;
+                    pending.Callbacks += callback;
+                    // 暂停激活会阻塞 Unity 的异步队列。放行该附加场景后再按实际句柄卸载。
+                    pending.Loading?.AllowSceneActivation();
+                    return pending.Unloading;
+                }
+
+                var info = GetAssetInfo(assetName, mode);
+                if (!TryResolveAssetPath(ref info, out var path))
+                {
+                    callback?.Invoke();
                     return null;
                 }
 
-                string sceneName = Path.GetFileNameWithoutExtension(info.AssetPath?[0] ?? assetName);
-                AsyncOperation unloadOp = null;
-                void CompleteUnload()
-                {
-                    Unload(assetName, unloadAllLoadedObjects);
-                    callback?.Invoke();
-                }
+                Scene scene = SceneManager.GetSceneByPath(path);
+                if (!scene.IsValid() || !scene.isLoaded)
+                    scene = SceneManager.GetSceneByName(Path.GetFileNameWithoutExtension(path));
 
+                var transition = new SceneTransition
+                {
+                    Name = assetName, UnloadAll = unloadAllLoadedObjects, Options = options, Callbacks = callback
+                };
+                sceneTransitions.Add(transition);
+                BeginSceneUnload(transition, scene);
+                return transition.Unloading;
+            }
+
+            private void BeginSceneUnload(SceneTransition transition, Scene scene)
+            {
+                transition.Loading = null;
+                if (scene.IsValid() && scene.isLoaded)
+                {
 #if UNITY_EDITOR
-                if (IsEditorMode)
-                {
-                    string assetPath = GetEditorAssetPath(info, assetName);
-                    Scene scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(assetPath);
-                    if (!scene.IsValid() || !scene.isLoaded)
-                    {
-                        scene = UnityEngine.SceneManagement.SceneManager.GetSceneByName(sceneName);
-                    }
-
-                    if (scene.IsValid() && scene.isLoaded)
-                    {
-                        unloadOp = UnityEditor.SceneManagement.EditorSceneManager.UnloadSceneAsync(scene, options);
-                    }
-                }
-                else
+                    if (IsEditorMode)
+                        transition.Unloading = UnityEditor.SceneManagement.EditorSceneManager.UnloadSceneAsync(scene, transition.Options);
+                    else
 #endif
-                {
-                    Scene scene = UnityEngine.SceneManagement.SceneManager.GetSceneByName(sceneName);
-                    if (scene.IsValid() && scene.isLoaded)
-                    {
-                        unloadOp = UnityEngine.SceneManagement.SceneManager.UnloadSceneAsync(scene, options);
-                    }
+                        transition.Unloading = SceneManager.UnloadSceneAsync(scene, transition.Options);
                 }
 
-                if (unloadOp != null)
-                {
-                    unloadOp.completed += _ => { CompleteUnload(); };
-                }
-                else
-                {
-                    CompleteUnload();
-                }
+                if (transition.Unloading == null) FinishSceneUnload(transition);
+                else transition.Unloading.completed += _ => FinishSceneUnload(transition);
+            }
 
-                return unloadOp;
+            private void FinishSceneUnload(SceneTransition transition)
+            {
+                if (!sceneTransitions.Remove(transition)) return;
+                Unload(transition.Name, transition.UnloadAll);
+                if (transition.Callbacks == null) return;
+                foreach (AssetBundleLoader.OnUnloadFinished listener in transition.Callbacks.GetInvocationList())
+                {
+                    try { listener(); }
+                    catch (Exception exception) { Debug.LogException(exception); }
+                }
             }
 
             /// <summary>
@@ -508,7 +474,7 @@ namespace F8Framework.Core
             /// <param name="options">场景卸载选项。</param>
             /// <param name="mode">访问模式。</param>
             /// <param name="callback">卸载完成回调。</param>
-            /// <returns>卸载操作句柄。</returns>
+            /// <returns>原生卸载句柄。若附加场景仍在加载，先返回 null，请通过回调等待卸载完成。</returns>
             public AsyncOperation UnloadSceneAsync(
                 string assetName,
                 bool unloadAllLoadedObjects = false,
@@ -527,15 +493,7 @@ namespace F8Framework.Core
             /// <returns></returns>
             public Dictionary<string, TObject> GetAllAssetObject<TObject>(string assetName, AssetAccessMode mode = AssetAccessMode.UNKNOWN) where TObject : Object
             {
-                Dictionary<string, TObject> allAsset = new Dictionary<string, TObject>();
-                foreach (var item in GetAllAssetObject(assetName, mode))
-                {
-                    if (item.Value is TObject value)
-                    {
-                        allAsset[item.Key] = value;
-                    }
-                }
-                return allAsset;
+                return FilterAssets<TObject>(GetAllAssetObject(assetName, mode));
             }
             
             /// <summary>
@@ -546,36 +504,15 @@ namespace F8Framework.Core
             /// <returns></returns>
             public Dictionary<string, Object> GetAllAssetObject(string assetName, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                
+                var info = GetAssetInfo(assetName, mode);
+                if (!TryResolveAssetPath(ref info, out var path)) return null;
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
+                    return ResourcesManager.Instance.GetAllAssetObject(path);
 #if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
+                if (IsEditorMode)
+                    return TryGetEditorLoader(path, out var editorLoader) ? editorLoader.GetAllAssetObject() : null;
 #endif
-                    return ResourcesManager.Instance.GetAllAssetObject(assetPath);
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        string assetPath = GetEditorAssetPath(info, assetName);
-                        if (TryGetEditorLoader(assetPath, out EditorLoader editorLoader))
-                        {
-                            return editorLoader.GetAllAssetObject();
-                        }
-                        return null;
-                    }
-#endif
-                    return AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath);
-                }
-
-                return null;
+                return AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath);
             }
             
             /// <summary>
@@ -586,15 +523,16 @@ namespace F8Framework.Core
             /// <returns></returns>
             public Dictionary<string, TObject> LoadAll<TObject>(string assetName, AssetAccessMode mode = AssetAccessMode.UNKNOWN) where TObject : Object
             {
-                Dictionary<string, TObject> allAsset = new Dictionary<string, TObject>();
-                foreach (var item in LoadAll(assetName, mode))
-                {
-                    if (item.Value is TObject value)
-                    {
-                        allAsset[item.Key] = value;
-                    }
-                }
-                return allAsset;
+                return FilterAssets<TObject>(LoadAll(assetName, mode));
+            }
+
+            internal static Dictionary<string, T> FilterAssets<T>(Dictionary<string, Object> assets) where T : Object
+            {
+                if (assets == null) return null;
+                var result = new Dictionary<string, T>();
+                foreach (var item in assets)
+                    if (item.Value is T value) result[item.Key] = value;
+                return result;
             }
             
             /// <summary>
@@ -605,36 +543,7 @@ namespace F8Framework.Core
             /// <returns></returns>
             public Dictionary<string, Object> LoadAll(string assetName, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    ResourcesManager.Instance.LoadAll(assetPath, null, null, out ResourcesLoader loader, true);
-
-                    return ResourcesManager.Instance.GetAllAssetObject(assetPath);
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        return AssetDatabaseManager.Instance.EditorLoadAllAsset(GetEditorAssetPath(info, assetName),
-                            out EditorLoader editorLoader);
-                    }
-#endif
-                    AssetBundleManager.Instance.Load(assetName, null, ref info, null, true);
-                    
-                    return AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath);
-                }
-
-                return null;
+                return LoadCollection(assetName, null, mode, true, out _);
             }
 
             /// <summary>
@@ -646,28 +555,13 @@ namespace F8Framework.Core
             /// <returns></returns>
             public BaseLoader LoadAllAsync<TObject>(string assetName, OnAllAssetObject<TObject> callback = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN) where TObject : Object
             {
-                void NonGenericCallback(Dictionary<string, Object> allAssets)
-                {
-                    if (allAssets != null)
-                    {
-                        Dictionary<string, TObject> filteredAssets = new Dictionary<string, TObject>();
-                        foreach (var kvp in allAssets)
-                        {
-                            if (kvp.Value is TObject typedObject)
-                            {
-                                filteredAssets[kvp.Key] = typedObject;
-                            }
-                        }
+                return LoadAllAsync(assetName, AdaptCollection(callback), mode);
+            }
 
-                        callback?.Invoke(filteredAssets);
-                    }
-                    else
-                    {
-                        callback?.Invoke(null);
-                    }
-                }
-                
-                return LoadAllAsync(assetName, NonGenericCallback, mode);
+            internal static OnAllAssetObject<Object> AdaptCollection<T>(OnAllAssetObject<T> callback) where T : Object
+            {
+                if (callback == null) return null;
+                return assets => callback(FilterAssets<T>(assets));
             }
             
             /// <summary>
@@ -679,60 +573,7 @@ namespace F8Framework.Core
             /// <returns></returns>
             public BaseLoader LoadAllAsync(string assetName, OnAllAssetObject<Object> callback = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
-                {
-                    End();
-                    return BaseLoader.Empty;
-                }
-                
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    ResourcesManager.Instance.LoadAll(assetPath, null, null, out ResourcesLoader loader, true);
-                    End(ResourcesManager.Instance.GetAllAssetObject(assetPath));
-                    return loader;
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        var allAsset = AssetDatabaseManager.Instance.EditorLoadAllAsset(
-                            GetEditorAssetPath(info, assetName), out EditorLoader editorLoader);
-                        End(allAsset);
-                        return editorLoader;
-                    }
-#endif
-                    AssetBundleLoader loader = AssetBundleManager.Instance.GetAssetBundleLoader(info.AssetBundlePath);
-                    
-                    if (loader == null || loader.AssetBundleContent == null || loader.GetDependentNamesLoadFinished() < loader.AddDependentNames())
-                    {
-                        loader = AssetBundleManager.Instance.LoadAsync(assetName, null, info, null, (b) => {
-                            End(AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath));
-                        }, true);
-                        return loader;
-                    }
-                    else
-                    {
-                        loader.Expand(info.AssetPath[0], null, null, true);
-                        AssetBundleManager.Instance.Retain(info.AssetBundlePath);
-                        End(AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath));
-                        return loader;
-                    }
-                }
-                void End(Dictionary<string, Object> allAsset = null)
-                {
-                    callback?.Invoke(allAsset);
-                }
-                
-                return null;
+                return LoadCollectionAsync(assetName, null, mode, true, callback);
             }
 
             /// <summary>
@@ -744,16 +585,7 @@ namespace F8Framework.Core
             /// <returns></returns>
             public Dictionary<string, TObject> LoadSub<TObject>(string assetName, string subAssetName = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN) where TObject : Object
             {
-                Dictionary<string, TObject> allAsset = new Dictionary<string, TObject>();
-                foreach (var item in LoadSub(assetName, subAssetName, mode))
-                {
-                    if (item.Value is TObject value)
-                    {
-                        allAsset[item.Key] = value;
-                    }
-                }
-
-                return allAsset;
+                return FilterAssets<TObject>(LoadSub(assetName, subAssetName, mode));
             }
 
             /// <summary>
@@ -765,36 +597,41 @@ namespace F8Framework.Core
             /// <returns></returns>
             public Dictionary<string, Object> LoadSub(string assetName, string subAssetName = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                
+                return LoadCollection(assetName, subAssetName, mode, false, out _);
+            }
+
+            internal Dictionary<string, Object> LoadCollection(string assetName, string subAssetName,
+                AssetAccessMode mode, bool wholeBundle, out BaseLoader acquired, bool forHandle = false)
+            {
+                acquired = null;
+                var info = GetAssetInfo(assetName, mode);
+                if (!TryResolveAssetPath(ref info, out var path)) return null;
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
                 {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    ResourcesManager.Instance.LoadAll(assetPath, null, subAssetName, out ResourcesLoader loader);
-                    
-                    return ResourcesManager.Instance.GetAllAssetObject(assetPath);
+                    var loader = ResourcesManager.Instance.Acquire(path, forHandle);
+                    loader.LoadAll(null, subAssetName, true);
+                    acquired = loader;
+                    return loader.GetAllAssetObject();
                 }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
+#if UNITY_EDITOR
+                if (IsEditorMode)
                 {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        return AssetDatabaseManager.Instance.EditorLoadAllAsset(GetEditorAssetPath(info, assetName),
-                            out EditorLoader editorLoader);
-                    }
-#endif
-                    AssetBundleManager.Instance.Load(assetName, null, ref info, subAssetName, false, true);
-                    
-                    return AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath);
+                    var values = AssetDatabaseManager.Instance.ReadAll(path, out var editorLoader, forHandle);
+                    acquired = editorLoader;
+                    return values;
                 }
-
-                return null;
+#endif
+                var bundles = AssetBundleManager.Instance;
+                var cached = AcquireCollection(bundles, info, wholeBundle, subAssetName, out var existing, forHandle);
+                if (cached != null)
+                {
+                    acquired = existing;
+                    return cached;
+                }
+                var bundle = bundles.LoadGroup(info, null, subAssetName, wholeBundle, !wholeBundle, forHandle);
+                acquired = bundle;
+                if (bundle?.AssetBundleContent == null) return null;
+                return wholeBundle ? bundle.GetAllAssetObject() : bundle.GetSubAssets(path);
             }
 
             /// <summary>
@@ -807,28 +644,7 @@ namespace F8Framework.Core
             /// <returns></returns>
             public BaseLoader LoadSubAsync<TObject>(string assetName, string subAssetName = null, OnAllAssetObject<TObject> callback = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN) where TObject : Object
             {
-                void NonGenericCallback(Dictionary<string, Object> allAssets)
-                {
-                    if (allAssets != null)
-                    {
-                        Dictionary<string, TObject> filteredAssets = new Dictionary<string, TObject>();
-                        foreach (var kvp in allAssets)
-                        {
-                            if (kvp.Value is TObject typedObject)
-                            {
-                                filteredAssets[kvp.Key] = typedObject;
-                            }
-                        }
-
-                        callback?.Invoke(filteredAssets);
-                    }
-                    else
-                    {
-                        callback?.Invoke(null);
-                    }
-                }
-                
-                return LoadSubAsync(assetName, subAssetName, NonGenericCallback, mode);
+                return LoadSubAsync(assetName, subAssetName, AdaptCollection(callback), mode);
             }
 
             /// <summary>
@@ -841,60 +657,66 @@ namespace F8Framework.Core
             /// <returns></returns>
             public BaseLoader LoadSubAsync(string assetName, string subAssetName = null, OnAllAssetObject<Object> callback = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
+                return LoadCollectionAsync(assetName, subAssetName, mode, false, callback);
+            }
+
+            private BaseLoader LoadCollectionAsync(string assetName, string subAssetName, AssetAccessMode mode,
+                bool wholeBundle, OnAllAssetObject<Object> callback, bool forHandle = false)
+            {
+                var info = GetAssetInfo(assetName, mode);
+                if (!TryResolveAssetPath(ref info, out var path))
                 {
-                    End();
+                    callback?.Invoke(null);
                     return BaseLoader.Empty;
                 }
-                
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
                 {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    ResourcesManager.Instance.LoadAll(assetPath, null, subAssetName, out ResourcesLoader loader);
-                    End(ResourcesManager.Instance.GetAllAssetObject(assetPath));
+                    // Unity Resources 没有异步 LoadAll；保留原有同步返回约定。
+                    var loader = ResourcesManager.Instance.Acquire(path, forHandle);
+                    loader.LoadAll(null, subAssetName, true);
+                    callback?.Invoke(loader.GetAllAssetObject());
                     return loader;
                 }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
 #if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        var allAsset = AssetDatabaseManager.Instance.EditorLoadAllAsset(
-                            GetEditorAssetPath(info, assetName), out EditorLoader editorLoader);
-                        End(allAsset);
-                        return editorLoader;
-                    }
-#endif
-                    AssetBundleLoader loader = AssetBundleManager.Instance.GetAssetBundleLoader(info.AssetBundlePath);
-                    
-                    if (loader == null || loader.AssetBundleContent == null || loader.GetDependentNamesLoadFinished() < loader.AddDependentNames())
-                    {
-                        loader = AssetBundleManager.Instance.LoadAsync(assetName, null, info, subAssetName, (b) => {
-                            End(AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath));
-                        }, false, true);
-                        return loader;
-                    }
-                    else
-                    {
-                        loader.Expand(info.AssetPath[0], null, subAssetName);
-                        AssetBundleManager.Instance.Retain(info.AssetBundlePath);
-                        End(AssetBundleManager.Instance.GetAllAssetObject(info.AssetBundlePath));
-                        return loader;
-                    }
-                }
-                void End(Dictionary<string, Object> allAsset = null)
+                if (IsEditorMode)
                 {
-                    callback?.Invoke(allAsset);
+                    var values = AssetDatabaseManager.Instance.ReadAll(path, out var editorLoader, forHandle);
+                    callback?.Invoke(values);
+                    return editorLoader;
                 }
-                
-                return null;
+#endif
+                var bundles = AssetBundleManager.Instance;
+                var cached = AcquireCollection(bundles, info, wholeBundle, subAssetName, out var existing, forHandle);
+                if (cached != null)
+                {
+                    callback?.Invoke(cached);
+                    return existing;
+                }
+                return RequestCollection(bundles, info, wholeBundle, subAssetName, callback, forHandle);
+            }
+
+            private static Dictionary<string, Object> AcquireCollection(AssetBundleManager bundles, AssetInfo info,
+                bool wholeBundle, string subAsset, out AssetBundleLoader loader, bool forHandle)
+            {
+                loader = bundles.GetAssetBundleLoader(info.AssetBundlePath);
+                string path = info.AssetPath[0];
+                if (loader == null || !loader.HasCollection(path, wholeBundle)) return null;
+                if (!string.IsNullOrEmpty(subAsset) && loader.FindAsset(path, null, subAsset) == null) return null;
+                if (bundles.Retain(info.AssetBundlePath, forHandle) == 0) return null;
+                loader.SelectAsset(loader.FindAsset(path, null, subAsset));
+                return wholeBundle ? loader.GetAllAssetObject() : loader.GetSubAssets(path);
+            }
+
+            private static AssetBundleLoader RequestCollection(AssetBundleManager bundles, AssetInfo info,
+                bool wholeBundle, string subAssetName, OnAllAssetObject<Object> callback, bool forHandle)
+            {
+                string path = info.AssetPath[0];
+                return bundles.LoadGroupAsync(info, null, subAssetName,
+                    content =>
+                    {
+                        var bundle = content == null ? null : bundles.GetAssetBundleLoader(info.AssetBundlePath);
+                        callback?.Invoke(wholeBundle ? bundle?.GetAllAssetObject() : bundle?.GetSubAssets(path));
+                    }, wholeBundle, !wholeBundle, forHandle);
             }
             
             /// <summary>
@@ -911,65 +733,9 @@ namespace F8Framework.Core
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
                 where T : Object
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
-                    return null;
-                
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    T o = ResourcesManager.Instance.GetAssetObject<T>(assetPath, subAssetName, out ResourcesLoader loader);
-                    if (o != null)
-                    {
-                        return RetainAndReturn(info, o);
-                    }
-
-                    if (subAssetName.IsNullOrEmpty())
-                    {
-                        return ResourcesManager.Instance.Load<T>(assetPath);
-                    }
-                    return ResourcesManager.Instance.LoadAll<T>(assetPath, subAssetName, out ResourcesLoader loader2);
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        return AssetDatabaseManager.Instance.EditorLoadAsset<T>(info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0],
-                            subAssetName, out EditorLoader editorLoader);
-                    }
-#endif
-                    T o2 = AssetBundleManager.Instance.GetAssetObject<T>(info.AssetBundlePath, info.AssetPath[0], subAssetName, out AssetBundleLoader loader);
-                    if (o2 != null)
-                    {
-                        return RetainAndReturn(info, o2);
-                    }
-                    
-                    if (loader == null || loader.AssetBundleContent == null)
-                    {
-                        AssetBundleManager.Instance.Load(assetName, typeof(T), ref info, subAssetName);
-                        loader = AssetBundleManager.Instance.GetAssetBundleLoader(info.AssetBundlePath);
-                    }
-                
-                    T o = AssetBundleManager.Instance.GetAssetObject<T>(info.AssetBundlePath, info.AssetPath[0], subAssetName, out AssetBundleLoader loader2);
-                    if (o != null)
-                    {
-                        return o;
-                    }
-                    
-                    loader.Expand(info.AssetPath[0], typeof(T), subAssetName);
-                    return RetainAndReturn(info, AssetBundleManager.Instance.GetAssetObject<T>(info.AssetBundlePath, info.AssetPath[0], subAssetName, out AssetBundleLoader loader3));
-                }
-
-                return null;
+                return Load(assetName, typeof(T), subAssetName, mode) as T;
             }
-            
+
             /// <summary>
             /// 同步加载资源文件夹。
             /// </summary>
@@ -979,111 +745,37 @@ namespace F8Framework.Core
                 string assetName,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                BaseDirLoader dirLoader = new BaseDirLoader();
-                assetName += DirSuffix;
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
-                    return dirLoader;
-                
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
+                return LoadDir(assetName, mode, null);
+            }
+
+            internal BaseDirLoader LoadDir(string assetName, AssetAccessMode mode, Action<string, BaseLoader> acquired)
+            {
+                var directory = new BaseDirLoader();
+                var info = GetAssetInfo(assetName + DirSuffix, mode);
+                if (!IsLegal(ref info) || info.AssetPath == null) return directory;
+                foreach (var child in info.AssetPath)
                 {
+                    if (string.IsNullOrEmpty(child)) continue;
 #if UNITY_EDITOR
                     if (IsEditorMode)
                     {
-                        foreach (var subAssetName in info.AssetPath)
+                        var editorLoader = LoadEditorDirectoryEntry(info.AssetType, child, mode);
+                        if (editorLoader != null)
                         {
-                            AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                            string assetPath = GetEditorDirAssetPath(subInfo, subAssetName, AssetAccessMode.RESOURCE);
-                            if (assetPath.IsNullOrEmpty())
-                            {
-                                continue;
-                            }
-
-                            AssetDatabaseManager.Instance.EditorLoadAsset<Object>(assetPath, null, out EditorLoader editorLoader);
-                            dirLoader.Loaders.Add(editorLoader);
+                            directory.Loaders.Add(editorLoader);
+                            acquired?.Invoke(child, editorLoader);
                         }
-                        return dirLoader;
+                        continue;
                     }
 #endif
-                    string[] assetPaths = info.AssetPath;
-                    if (assetPaths == default || assetPaths.Length <= 0)
+                    LoadSingle(GetAssetInfo(child, mode), null, null, out var loader);
+                    if (loader != null)
                     {
-                        return dirLoader;
-                    }
-
-                    foreach (var subAssetName in assetPaths)
-                    {
-                        AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                        string assetPath = subInfo.AssetPath?[0];
-                        Object o = ResourcesManager.Instance.GetAssetObject(assetPath, null, null, out ResourcesLoader loader);
-                    
-                        if (o == null)
-                        {
-                            ResourcesManager.Instance.Load(assetPath);
-                            loader = ResourcesManager.Instance.GetResourceLoader(assetPath);
-                        }
-                        else
-                        {
-                            ResourcesManager.Instance.Retain(assetPath);
-                        }
-
-                        if (loader != null)
-                        {
-                            dirLoader.Loaders.Add(loader);
-                        }
+                        directory.Loaders.Add(loader);
+                        acquired?.Invoke(child, loader);
                     }
                 }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        foreach (var subAssetName in info.AssetPath)
-                        {
-                            if (string.IsNullOrEmpty(subAssetName))
-                            {
-                                continue;
-                            }
-
-                            AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                            string assetPath = GetEditorDirAssetPath(subInfo, subAssetName, AssetAccessMode.ASSET_BUNDLE);
-                            if (assetPath.IsNullOrEmpty())
-                            {
-                                continue;
-                            }
-
-                            AssetDatabaseManager.Instance.EditorLoadAsset<Object>(assetPath, null, out EditorLoader editorLoader);
-                            dirLoader.Loaders.Add(editorLoader);
-                        }
-                        return dirLoader;
-                    }
-#endif
-                    foreach (var subAssetName in info.AssetPath)
-                    {
-                        if (string.IsNullOrEmpty(subAssetName))
-                        {
-                            continue;
-                        }
-                        AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                        AssetBundleLoader ab = AssetBundleManager.Instance.GetAssetBundleLoader(subInfo.AssetBundlePath);
-                        if (ab == null || ab.AssetBundleContent == null)
-                        {
-                            AssetBundleManager.Instance.Load(subAssetName, null, ref subInfo, null);
-                            ab = AssetBundleManager.Instance.GetAssetBundleLoader(subInfo.AssetBundlePath);
-                        }
-                        else
-                        {
-                            AssetBundleManager.Instance.Retain(subInfo.AssetBundlePath);
-                        }
-
-                        if (ab != null)
-                        {
-                            dirLoader.Loaders.Add(ab);
-                        }
-                    }
-                }
-
-                return dirLoader;
+                return directory;
             }
             
             /// <summary>
@@ -1100,63 +792,41 @@ namespace F8Framework.Core
                 string subAssetName = null,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
-                    return null;
+                return LoadSingle(GetAssetInfo(assetName, mode), assetType, subAssetName, out _);
+            }
+
+            internal Object LoadSingle(AssetInfo info, Type type, string subAssetName, out BaseLoader loader, bool forHandle = false)
+            {
+                loader = null;
+                if (!TryResolveAssetPath(ref info, out var path)) return null;
 
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
                 {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    Object o = ResourcesManager.Instance.GetAssetObject(assetPath, assetType, subAssetName, out ResourcesLoader loader);
-                    if (o != null)
-                    {
-                        return RetainAndReturn(info, o);
-                    }
-                    
-                    if (subAssetName.IsNullOrEmpty())
-                    {
-                        return ResourcesManager.Instance.Load(assetPath, assetType);
-                    }
-                    return ResourcesManager.Instance.LoadAll(assetPath, assetType, subAssetName, out ResourcesLoader loader2);
+                    var resources = ResourcesManager.Instance;
+                    var resource = resources.Acquire(path, forHandle);
+                    loader = resource;
+                    return string.IsNullOrEmpty(subAssetName)
+                        ? resource.Load(type)
+                        : resource.LoadAll(type, subAssetName);
                 }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
+#if UNITY_EDITOR
+                if (IsEditorMode)
                 {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        return AssetDatabaseManager.Instance.EditorLoadAsset(info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0],
-                            out EditorLoader editorLoader, assetType, subAssetName);
-                    }
-#endif
-                    Object o2 = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], assetType, subAssetName, out AssetBundleLoader loader);
-                    if (o2 != null)
-                    {
-                        return RetainAndReturn(info, o2);
-                    }
-                    
-                    if (loader == null || loader.AssetBundleContent == null)
-                    {
-                        AssetBundleManager.Instance.Load(assetName, assetType, ref info, subAssetName);
-                        loader = AssetBundleManager.Instance.GetAssetBundleLoader(info.AssetBundlePath);
-                    }
-            
-                    Object o = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], assetType, subAssetName, out AssetBundleLoader loader2);
-                    if (o != null)
-                    {
-                        return o;
-                    }
-                
-                    loader.Expand(info.AssetPath[0], assetType, subAssetName);
-                    return RetainAndReturn(info, AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], assetType, subAssetName, out AssetBundleLoader loader3));
+                    var value = AssetDatabaseManager.Instance.ReadAsset(path, out var editorLoader, type, subAssetName, forHandle);
+                    loader = editorLoader;
+                    return type == null || type.IsInstanceOfType(value) ? value : null;
                 }
-
-                return null;
+#endif
+                var bundles = AssetBundleManager.Instance;
+                var cached = TryAcquireCachedAsset(bundles, info, type, subAssetName, out var existing, forHandle);
+                if (cached != null)
+                {
+                    loader = existing;
+                    return cached;
+                }
+                var bundle = bundles.LoadGroup(info, type, subAssetName, forHandle: forHandle);
+                loader = bundle;
+                return bundle?.AssetBundleContent == null ? null : bundle.FindAsset(path, type, subAssetName);
             }
 
             /// <summary>
@@ -1171,63 +841,7 @@ namespace F8Framework.Core
                 string subAssetName = null,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
-                    return null;
-
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    Object o = ResourcesManager.Instance.GetAssetObject(assetPath, null, subAssetName, out ResourcesLoader loader);
-                    if (o != null)
-                    {
-                        return RetainAndReturn(info, o);
-                    }
-
-                    if (subAssetName.IsNullOrEmpty())
-                    {
-                        return ResourcesManager.Instance.Load(assetPath);
-                    }
-                    return ResourcesManager.Instance.LoadAll(assetPath, null, subAssetName, out ResourcesLoader loader2);
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        return AssetDatabaseManager.Instance.EditorLoadAsset<Object>(info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0],
-                            subAssetName, out EditorLoader editorLoader);
-                    }
-#endif
-                    Object o2 = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], null, subAssetName, out AssetBundleLoader loader);
-                    if (o2 != null)
-                    {
-                        return RetainAndReturn(info, o2);
-                    }
-                    
-                    if (loader == null || loader.AssetBundleContent == null)
-                    {
-                        AssetBundleManager.Instance.Load(assetName, default, ref info, subAssetName);
-                        loader = AssetBundleManager.Instance.GetAssetBundleLoader(info.AssetBundlePath);
-                    }
-            
-                    Object o = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], null, subAssetName, out AssetBundleLoader loader2);
-                    if (o != null)
-                    {
-                        return o;
-                    }
-                    
-                    loader.Expand(info.AssetPath[0], null, subAssetName);
-                    return RetainAndReturn(info, AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], null, subAssetName, out AssetBundleLoader loader3));
-                }
-
-                return null;
+                return Load(assetName, null, subAssetName, mode);
             }
             
             /// <summary>
@@ -1245,93 +859,17 @@ namespace F8Framework.Core
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
                 where T : Object
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
-                {
-                    End();
-                    return BaseLoader.Empty;
-                }
-
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    T o = ResourcesManager.Instance.GetAssetObject<T>(assetPath, subAssetName, out ResourcesLoader loader);
-                    if (o != null)
-                    {
-                        End(RetainAndReturn(info, o));
-                        return loader;
-                    }
-
-                    if (loader == null || loader.LoaderSuccess == false || o == null)
-                    {
-                        if (subAssetName.IsNullOrEmpty())
-                        {
-                            return ResourcesManager.Instance.LoadAsync<T>(assetPath, callback);
-                        }
-                        else
-                        {
-                            T subAsset = ResourcesManager.Instance.LoadAll<T>(assetPath, subAssetName, out ResourcesLoader loader2);
-                            End(subAsset);
-                            return loader2;
-                        }
-                    }
-                    return null;
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        T o = AssetDatabaseManager.Instance.EditorLoadAsset<T>(info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0],
-                            subAssetName, out EditorLoader editorLoader);
-                        End(o);
-                        return editorLoader;
-                    }
-#endif
-                    T o2 = AssetBundleManager.Instance.GetAssetObject<T>(info.AssetBundlePath, info.AssetPath[0], subAssetName, out AssetBundleLoader loader);
-                    if (o2 != null)
-                    {
-                        End(RetainAndReturn(info, o2));
-                        return loader;
-                    }
-                    
-                    if (loader == null || loader.AssetBundleContent == null || loader.GetDependentNamesLoadFinished() < loader.AddDependentNames())
-                    {
-                        loader = AssetBundleManager.Instance.LoadAsync(assetName, typeof(T), info, subAssetName, (b) => {
-                            T loadedAsset = AssetBundleManager.Instance.GetAssetObject<T>(info.AssetBundlePath, info.AssetPath[0], subAssetName, out _);
-                            End(loadedAsset);
-                        });
-                        return loader;
-                    }
-                    // 扩展并获取资源
-                    loader.Expand(info.AssetPath[0], typeof(T), subAssetName);
-                    T expandedAsset = AssetBundleManager.Instance.GetAssetObject<T>(info.AssetBundlePath, info.AssetPath[0], subAssetName, out AssetBundleLoader finalLoader);
-                    End(RetainAndReturn(info, expandedAsset));
-                    return finalLoader;
-                }
-                
-                void End(T o = null)
-                {
-                    callback?.Invoke(o);
-                }
-                
-                return null;
+                return LoadAsync(assetName, typeof(T), callback == null ? null : ResourcesLoader.Adapt(callback), subAssetName, mode);
             }
 
             public IEnumerator LoadAsyncCoroutine<T>(string assetName, string subAssetName = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN) where T : Object
             {
-                yield return null;
+                yield return LoadAsync<T>(assetName, null, subAssetName, mode);
             }
 
             public IEnumerator LoadAsyncCoroutine(string assetName, System.Type assetType = null, string subAssetName = null, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                yield return null;
+                yield return LoadAsync(assetName, assetType, null, subAssetName, mode);
             }
 
             /// <summary>
@@ -1345,155 +883,51 @@ namespace F8Framework.Core
                 Action callback = null,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                assetName += DirSuffix;
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                BaseDirLoader dirLoader = new BaseDirLoader();
-                if (!IsLegal(ref info))
-                {
-                    End();
-                    return dirLoader;
-                }
-                
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        foreach (var subAssetName in info.AssetPath)
-                        {
-                            AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                            string assetPath = GetEditorDirAssetPath(subInfo, subAssetName, AssetAccessMode.RESOURCE);
-                            if (assetPath.IsNullOrEmpty())
-                            {
-                                continue;
-                            }
+                return LoadDirAsync(assetName, callback, mode, null);
+            }
 
-                            AssetDatabaseManager.Instance.EditorLoadAsset<Object>(assetPath, null, out EditorLoader editorLoader);
-                            dirLoader.Loaders.Add(editorLoader);
-                        }
-                        End();
-                        dirLoader.OnComplete();
-                        return dirLoader;
-                    }
-#endif
-                    string[] assetPaths = info.AssetPath;
-                    if (assetPaths == default || assetPaths.Length <= 0)
-                    {
-                        End();
-                        return dirLoader;
-                    }
-                    
-                    int assetCount = 0;
-                    foreach (var subAssetName in assetPaths)
-                    {
-                        AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                        string assetPath = subInfo.AssetPath?[0];
-                        Object o = ResourcesManager.Instance.GetAssetObject(assetPath, null, null, out ResourcesLoader loader);
-                        if (o != null)
-                        {
-                            ResourcesManager.Instance.Retain(assetPath);
-                            dirLoader.Loaders.Add(loader);
-                            if (++assetCount >= info.AssetPath?.Length)
-                            {
-                                End();
-                                dirLoader.OnComplete();
-                            }
-                        }
-                        else
-                        {
-                            BaseLoader loader2 = ResourcesManager.Instance.LoadAsync(assetPath, (b) =>
-                            {
-                                if (++assetCount >= info.AssetPath?.Length)
-                                {
-                                    End();
-                                    dirLoader.OnComplete();
-                                }
-                            });
-                            dirLoader.Loaders.Add(loader2);
-                        }
-                    }
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        foreach (var subAssetName in info.AssetPath)
-                        {
-                            if (string.IsNullOrEmpty(subAssetName))
-                            {
-                                continue;
-                            }
-
-                            AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                            string assetPath = GetEditorDirAssetPath(subInfo, subAssetName, AssetAccessMode.ASSET_BUNDLE);
-                            if (assetPath.IsNullOrEmpty())
-                            {
-                                continue;
-                            }
-
-                            AssetDatabaseManager.Instance.EditorLoadAsset<Object>(assetPath, null, out EditorLoader editorLoader);
-                            dirLoader.Loaders.Add(editorLoader);
-                        }
-                        End();
-                        dirLoader.OnComplete();
-                        return dirLoader;
-                    }
-#endif
-                    int assetCount = 0;
-                    foreach (var subAssetName in info.AssetPath)
-                    {
-                        if (string.IsNullOrEmpty(subAssetName))
-                        {
-                            continue;
-                        }
-                        AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                        AssetBundleLoader loader = AssetBundleManager.Instance.GetAssetBundleLoader(subInfo.AssetBundlePath);
-                        if (loader == null || loader.AssetBundleContent == null || loader.GetDependentNamesLoadFinished() < loader.AddDependentNames())
-                        {
-                            loader = AssetBundleManager.Instance.LoadAsync(subAssetName, null,
-                                subInfo, "", (b) =>
-                                {
-                                    if (++assetCount >= info.AssetPath.Length)
-                                    {
-                                        End();
-                                        dirLoader.OnComplete();
-                                    }
-                                });
-                            dirLoader.Loaders.Add(loader);
-                        }
-                        else
-                        {
-                            Object o = AssetBundleManager.Instance.GetAssetObject(subInfo.AssetBundlePath, subInfo.AssetPath[0], null, null, out AssetBundleLoader loader2);
-                            if (o != null)
-                            {
-                                AssetBundleManager.Instance.Retain(subInfo.AssetBundlePath);
-                                dirLoader.Loaders.Add(loader2);
-                                if (++assetCount >= info.AssetPath.Length)
-                                { 
-                                    End();
-                                    dirLoader.OnComplete();
-                                }
-                                continue;
-                            }
-                            
-                            loader.Expand(subInfo.AssetPath[0], null, "");
-                            dirLoader.Loaders.Add(loader);
-                            if (++assetCount >= info.AssetPath.Length)
-                            {
-                                End();
-                                dirLoader.OnComplete();
-                            }
-                        }
-                    }
-                }
-
-                void End()
+            internal BaseDirLoader LoadDirAsync(string assetName, Action callback, AssetAccessMode mode,
+                Action<string, BaseLoader> acquired)
+            {
+                var info = GetAssetInfo(assetName + DirSuffix, mode);
+                var directory = new BaseDirLoader();
+                if (!IsLegal(ref info) || info.AssetPath == null)
                 {
                     callback?.Invoke();
+                    return directory;
                 }
-                
-                return dirLoader;
+
+                // 保留一个登记计数，缓存命中可在 LoadAsync 返回前同步回调。
+                int remaining = 1;
+                void Finished(Object _)
+                {
+                    if (--remaining != 0) return;
+                    try { callback?.Invoke(); }
+                    finally { directory.OnComplete(); }
+                }
+
+                foreach (var child in info.AssetPath)
+                {
+                    if (string.IsNullOrEmpty(child)) continue;
+#if UNITY_EDITOR
+                    if (IsEditorMode)
+                    {
+                        var editorLoader = LoadEditorDirectoryEntry(info.AssetType, child, mode);
+                        if (editorLoader != null)
+                        {
+                            directory.Loaders.Add(editorLoader);
+                            acquired?.Invoke(child, editorLoader);
+                        }
+                        continue;
+                    }
+#endif
+                    remaining++;
+                    var loader = LoadAsync(child, Finished, mode: mode);
+                    directory.Loaders.Add(loader);
+                    acquired?.Invoke(child, loader);
+                }
+                Finished(null);
+                return directory;
             }
             
             /// <summary>
@@ -1503,116 +937,25 @@ namespace F8Framework.Core
             /// <param name="mode">访问模式。</param>
             public IEnumerable LoadDirAsyncCoroutine(string assetName, AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                assetName += DirSuffix;
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
+                var info = GetAssetInfo(assetName + DirSuffix, mode);
+                if (!IsLegal(ref info) || info.AssetPath == null) yield break;
+                foreach (var child in info.AssetPath)
                 {
-                    yield break;
-                }
-
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
+                    if (string.IsNullOrEmpty(child)) continue;
 #if UNITY_EDITOR
                     if (IsEditorMode)
                     {
-                        foreach (var subAssetName in info.AssetPath)
-                        {
-                            AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                            string assetPath = GetEditorDirAssetPath(subInfo, subAssetName, AssetAccessMode.RESOURCE);
-                            if (assetPath.IsNullOrEmpty())
-                            {
-                                continue;
-                            }
-
-                            yield return AssetDatabaseManager.Instance.EditorLoadAsset<Object>(assetPath, null, out EditorLoader editorLoader);
-                        }
-                        yield break;
+                        var editorLoader = LoadEditorDirectoryEntry(info.AssetType, child, mode);
+                        if (editorLoader != null) yield return editorLoader.Asset;
+                        continue;
                     }
 #endif
-                    string[] assetPaths = info.AssetPath;
-                    if (assetPaths == default || assetPaths.Length <= 0)
-                    {
-                        yield break;
-                    }
-
-                    foreach (var subAssetName in assetPaths)
-                    {
-                        AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                        string assetPath = subInfo.AssetPath?[0];
-                        Object o = ResourcesManager.Instance.GetAssetObject(assetPath, null, null, out ResourcesLoader loader);
-                    
-                        if (o != null)
-                        {
-                            ResourcesManager.Instance.Retain(assetPath);
-                            yield return o;
-                        }
-                        else
-                        {
-                            yield return ResourcesManager.Instance.LoadAsync(assetPath);
-                        }
-                    }
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        foreach (var subAssetName in info.AssetPath)
-                        {
-                            if (string.IsNullOrEmpty(subAssetName))
-                            {
-                                continue;
-                            }
-
-                            AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                            string assetPath = GetEditorDirAssetPath(subInfo, subAssetName, AssetAccessMode.ASSET_BUNDLE);
-                            if (assetPath.IsNullOrEmpty())
-                            {
-                                continue;
-                            }
-
-                            yield return AssetDatabaseManager.Instance.EditorLoadAsset<Object>(assetPath, null, out EditorLoader editorLoader);
-                        }
-                        yield break;
-                    }
-#endif
-                    int assetCount = 0;
-                    foreach (var subAssetName in info.AssetPath)
-                    {
-                        if (string.IsNullOrEmpty(subAssetName))
-                        {
-                            continue;
-                        }
-                        AssetInfo subInfo = GetAssetInfo(subAssetName, mode);
-                        AssetBundleLoader loader = AssetBundleManager.Instance.GetAssetBundleLoader(subInfo.AssetBundlePath);
-                        if (loader == null || loader.AssetBundleContent == null || loader.GetDependentNamesLoadFinished() < loader.AddDependentNames())
-                        {
-                            yield return AssetBundleManager.Instance.LoadAsync(subAssetName, null, subInfo, null);
-                            if (++assetCount >= info.AssetPath.Length)
-                            {
-                                yield break;
-                            }
-                        }
-                        else
-                        {
-                            Object o = AssetBundleManager.Instance.GetAssetObject(subInfo.AssetBundlePath, subInfo.AssetPath[0], null, null, out AssetBundleLoader loader2);
-                            if (o != null)
-                            {
-                                AssetBundleManager.Instance.Retain(subInfo.AssetBundlePath);
-                                if (++assetCount >= info.AssetPath.Length)
-                                {
-                                    yield break;
-                                }
-                                continue;
-                            }
-                            
-                            loader.Expand(subInfo.AssetPath[0], null, "");
-                            if (++assetCount >= info.AssetPath.Length)
-                            {
-                                yield break;
-                            }
-                        }
-                    }
+                    // 逐项启动，已打开的包仍需读取本项并独立持有依赖。
+                    var loader = LoadAsync(child, mode: mode);
+                    if (loader is ResourcesLoader resources && resources.LoaderSuccess)
+                        yield return resources.ResouceObject;
+                    else
+                        yield return loader;
                 }
             }
 
@@ -1631,83 +974,60 @@ namespace F8Framework.Core
                 string subAssetName = null,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
+                return LoadSingleAsync<Object>(GetAssetInfo(assetName, mode), assetType, subAssetName, callback, null);
+            }
+
+            // 缓存命中直接写入句柄。只有需要等待原生读取时才为句柄创建回调委托。
+            private BaseLoader LoadSingleAsync<T>(AssetInfo info, Type assetType, string subAssetName,
+                OnAssetObject<Object> callback, AssetHandle<T> handle) where T : Object
+            {
+                void Complete(Object value)
                 {
-                    End();
+                    if (handle != null) handle.CompleteAsset(value);
+                    else callback?.Invoke(value);
+                }
+
+                if (!TryResolveAssetPath(ref info, out var path))
+                {
+                    Complete(null);
                     return BaseLoader.Empty;
                 }
 
+#if UNITY_EDITOR
+                if (IsEditorMode && info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
+                {
+                    var value = AssetDatabaseManager.Instance.ReadAsset(path, out var editorLoader,
+                        assetType, subAssetName, handle != null);
+                    Complete(assetType == null || assetType.IsInstanceOfType(value) ? value : null);
+                    return editorLoader;
+                }
+#endif
                 if (info.AssetType == AssetTypeEnum.RESOURCE)
                 {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
+                    var resource = ResourcesManager.Instance.Acquire(path, handle != null);
+                    if (!string.IsNullOrEmpty(subAssetName))
+                        Complete(resource.LoadAll(assetType, subAssetName));
+                    else if (handle == null)
+                        resource.LoadAsync(assetType, callback);
+                    else
                     {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
+                        var result = resource.FindAsset(assetType);
+                        if (result != null) handle.CompleteAsset(result);
+                        else resource.BeginRead(assetType, handle.CompleteAsset);
                     }
-#endif
-                    Object o = ResourcesManager.Instance.GetAssetObject(assetPath, assetType, subAssetName, out ResourcesLoader loader);
-                    if (o != null)
-                    {
-                        End(RetainAndReturn(info, o));
-                        return loader;
-                    }
-                    
-                    if (loader == null || loader.LoaderSuccess == false || o == null)
-                    {
-                        if (subAssetName.IsNullOrEmpty())
-                        {
-                            return ResourcesManager.Instance.LoadAsync(assetPath, assetType, callback);
-                        }
-                        else
-                        {
-                            Object subAsset = ResourcesManager.Instance.LoadAll(assetPath, assetType, subAssetName, out ResourcesLoader loader2);
-                            End(subAsset);
-                            return loader2;
-                        }
-                    }
-                    return null;
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        Object o = AssetDatabaseManager.Instance.EditorLoadAsset(info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0],
-                            out EditorLoader editorLoader, assetType, subAssetName);
-                        End(o);
-                        return editorLoader;
-                    }
-#endif
-                    Object o2 = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], assetType, subAssetName, out AssetBundleLoader loader);
-                    if (o2 != null)
-                    {
-                        End(RetainAndReturn(info, o2));
-                        return loader;
-                    }
-                    
-                    if (loader == null || loader.AssetBundleContent == null || loader.GetDependentNamesLoadFinished() < loader.AddDependentNames())
-                    {
-                        loader = AssetBundleManager.Instance.LoadAsync(assetName, assetType, info, subAssetName, (b) => {
-                            Object loadedAsset = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], assetType, subAssetName, out _);
-                            End(loadedAsset);
-                        });
-                        return loader;
-                    }
-                    // 扩展并获取资源
-                    loader.Expand(info.AssetPath[0], assetType, subAssetName);
-                    Object expandedAsset = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], assetType, subAssetName, out AssetBundleLoader finalLoader);
-                    End(RetainAndReturn(info, expandedAsset));
-                    return finalLoader;
+                    return resource;
                 }
 
-                void End(Object o = null)
+                var bundles = AssetBundleManager.Instance;
+                var cached = TryAcquireCachedAsset(bundles, info, assetType, subAssetName, out var existing, handle != null);
+                if (cached != null)
                 {
-                    callback?.Invoke(o);
+                    Complete(cached);
+                    return existing;
                 }
-                
-                return null;
+
+                if (handle != null) callback = handle.CompleteAsset;
+                return RequestBundleAsset(bundles, info, assetType, subAssetName, callback, handle != null);
             }
             
             /// <summary>
@@ -1723,86 +1043,31 @@ namespace F8Framework.Core
                 string subAssetName = null,
                 AssetAccessMode mode = AssetAccessMode.UNKNOWN)
             {
-                AssetInfo info = GetAssetInfo(assetName, mode);
-                if (!IsLegal(ref info))
-                {
-                    End();
-                    return BaseLoader.Empty;
-                }
-
-                if (info.AssetType == AssetTypeEnum.RESOURCE)
-                {
-                    string assetPath = info.AssetPath?[0];
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        assetPath = info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
-                    }
-#endif
-                    Object o = ResourcesManager.Instance.GetAssetObject(assetPath, null, subAssetName, out ResourcesLoader loader);
-                    if (o != null)
-                    {
-                        End(RetainAndReturn(info, o));
-                        return loader;
-                    }
-                    
-                    if (loader == null || loader.LoaderSuccess == false || o == null)
-                    {
-                        if (subAssetName.IsNullOrEmpty())
-                        {
-                            return ResourcesManager.Instance.LoadAsync(assetPath, callback);
-                        }
-                        else
-                        {
-                            Object subAsset = ResourcesManager.Instance.LoadAll(assetPath, null, subAssetName, out ResourcesLoader loader2);
-                            End(subAsset);
-                            return loader2;
-                        }
-                    }
-                    return null;
-                }
-                else if (info.AssetType == AssetTypeEnum.ASSET_BUNDLE)
-                {
-#if UNITY_EDITOR
-                    if (IsEditorMode)
-                    {
-                        Object o = AssetDatabaseManager.Instance.EditorLoadAsset<Object>(
-                            info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0], subAssetName, out EditorLoader editorLoader);
-                        End(o);
-                        return editorLoader;
-                    }
-#endif
-                    Object o2 = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], null, subAssetName, out AssetBundleLoader loader);
-                    if (o2 != null)
-                    {
-                        End(RetainAndReturn(info, o2));
-                        return loader;
-                    }
-                    
-                    if (loader == null || loader.AssetBundleContent == null || loader.GetDependentNamesLoadFinished() < loader.AddDependentNames())
-                    {
-                        loader = AssetBundleManager.Instance.LoadAsync(assetName, null, info, subAssetName, (b) => {
-                            Object loadedAsset = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], null, subAssetName, out _);
-                            End(loadedAsset);
-                        });
-                        return loader;
-                    }
-                    // 扩展并获取资源
-                    loader.Expand(info.AssetPath[0], null, subAssetName);
-                    Object expandedAsset = AssetBundleManager.Instance.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], null, subAssetName, out AssetBundleLoader finalLoader);
-                    End(RetainAndReturn(info, expandedAsset));
-                    return finalLoader;
-                }
-
-                void End(Object o = null)
-                {
-                    callback?.Invoke(o);
-                }
-                
-                return null;
+                return LoadAsync(assetName, null, callback, subAssetName, mode);
             }
-            
-            
+
+            private static Object TryAcquireCachedAsset(AssetBundleManager bundles, AssetInfo info, Type type,
+                string subAssetName, out AssetBundleLoader loader, bool forHandle)
+            {
+                var value = bundles.GetAssetObject(info.AssetBundlePath, info.AssetPath[0], type, subAssetName, out loader);
+                if (value == null || loader.AssetBundleContent == null || bundles.Retain(info.AssetBundlePath, forHandle) == 0)
+                    return null;
+                loader.SelectAsset(value);
+                return value;
+            }
+
+            private static AssetBundleLoader RequestBundleAsset(AssetBundleManager bundles, AssetInfo info,
+                Type type, string subAssetName, OnAssetObject<Object> callback, bool forHandle)
+            {
+                // 将冷加载的回调封装留在此处，缓存命中时无需创建闭包。
+                string path = info.AssetPath[0];
+                return bundles.LoadGroupAsync(info, type, subAssetName, bundle =>
+                {
+                    callback?.Invoke(bundle == null ? null :
+                        bundles.GetAssetObject(info.AssetBundlePath, path, type, subAssetName, out _));
+                }, false, false, forHandle);
+            }
+
             private AssetInfo GetAssetInfoFromResource(string assetName, bool showTip = false)
             {
                 if (ResourceMap.Mappings.TryGetValue(assetName, out string[] value))
@@ -1819,16 +1084,20 @@ namespace F8Framework.Core
             
             private AssetInfo GetAssetInfoFromAssetBundle(string assetName, bool remote = false, bool showTip = false)
             {
-                if (AssetBundleMap.Mappings.TryGetValue(assetName, out AssetBundleMap.AssetMapping assetmpping))
+                if (AssetBundleMap.Mappings.TryGetValue(assetName, out var mapping) && mapping != null)
                 {
                     if (remote || F8GamePrefs.GetBool(nameof(F8GameConfig.ForceRemoteAssetBundle)))
+                        return new AssetInfo(assetName, mapping, AssetBundleManager.GetRemoteAssetBundleCompletePath() + mapping.AbName);
+
+                    string root = AssetBundleManager.GetAssetBundlePathWithoutAb(assetName);
+                    string name = mapping.AbName;
+                    if (string.IsNullOrEmpty(name)) return new AssetInfo(assetName, mapping, root);
+                    if (!localBundlePaths.TryGetValue(name, out var entry) || entry.root != root)
                     {
-                        return new AssetInfo(AssetTypeEnum.ASSET_BUNDLE, assetName, assetmpping.AssetPath, AssetBundleManager.GetRemoteAssetBundleCompletePath(), assetmpping.AbName);
+                        entry = (root, root + name);
+                        localBundlePaths[name] = entry;
                     }
-                    else
-                    {
-                        return new AssetInfo(AssetTypeEnum.ASSET_BUNDLE, assetName, assetmpping.AssetPath, AssetBundleManager.GetAssetBundlePathWithoutAb(assetName), assetmpping.AbName);
-                    }
+                    return new AssetInfo(assetName, mapping, entry.path);
                 }
 
                 if (showTip)
@@ -1863,60 +1132,63 @@ namespace F8Framework.Core
 
             private void ReleaseAsset(string assetName, bool unloadAll, bool asyncUnload, AssetBundleLoader.OnUnloadFinished callback)
             {
-                // 先保留一个计数，避免未命中的路径同步回调时提前通知调用方。
-                int remaining = 1;
-                void Finished()
-                {
-                    if (--remaining == 0) callback?.Invoke();
-                }
-
-                void ReleaseBundle(string path)
-                {
-                    if (string.IsNullOrEmpty(path)) return;
-                    if (asyncUnload)
-                    {
-                        remaining++;
-                        AssetBundleManager.Instance.UnloadAsync(path, unloadAll, Finished);
-                    }
-                    else AssetBundleManager.Instance.Unload(path, unloadAll);
-                }
-
                 if (string.IsNullOrEmpty(assetName))
                 {
-                    Finished();
+                    callback?.Invoke();
                     return;
                 }
 
-                string resourcePath = ResourceMap.Mappings.TryGetValue(assetName, out var paths) &&
-                                      paths != null && paths.Length > 0 ? paths[0] : null;
+                string resource = ResourceMap.Mappings.TryGetValue(assetName, out var paths) &&
+                                  paths != null && paths.Length > 0 ? paths[0] : null;
+                string local = null, remote = null;
 #if UNITY_EDITOR
                 if (IsEditorMode)
                 {
                     string editorPath = SearchAsset(assetName);
                     if (!string.IsNullOrEmpty(editorPath))
                         AssetDatabaseManager.Instance.Unload(editorPath);
-                    resourcePath ??= SearchAsset(assetName, AssetAccessMode.RESOURCE);
+                    resource ??= SearchAsset(assetName, AssetAccessMode.RESOURCE);
                 }
                 else
 #endif
+                if (AssetBundleMap.Mappings.ContainsKey(assetName))
                 {
-                    AssetInfo local = GetAssetInfoFromAssetBundle(assetName);
-                    AssetInfo remote = GetAssetInfoFromAssetBundle(assetName, true);
-                    if (IsLegal(ref local)) ReleaseBundle(local.AssetBundlePath);
-                    if (remote.AssetBundlePath != local.AssetBundlePath && IsLegal(ref remote))
-                        ReleaseBundle(remote.AssetBundlePath);
+                    var first = GetAssetInfoFromAssetBundle(assetName);
+                    var second = GetAssetInfoFromAssetBundle(assetName, true);
+                    if (IsLegal(ref first)) local = first.AssetBundlePath;
+                    if (IsLegal(ref second) && second.AssetBundlePath != local) remote = second.AssetBundlePath;
                 }
 
-                if (!string.IsNullOrEmpty(resourcePath))
+                bool hasLocal = !string.IsNullOrEmpty(local);
+                bool hasRemote = !string.IsNullOrEmpty(remote);
+                bool hasResource = !string.IsNullOrEmpty(resource);
+                if (!asyncUnload)
                 {
-                    if (asyncUnload)
-                    {
-                        remaining++;
-                        ResourcesManager.Instance.UnloadAsync(resourcePath, unloadAll, Finished);
-                    }
-                    else ResourcesManager.Instance.Unload(resourcePath, unloadAll);
+                    if (hasLocal) AssetBundleManager.Instance.Unload(local, unloadAll);
+                    if (hasRemote) AssetBundleManager.Instance.Unload(remote, unloadAll);
+                    if (hasResource) ResourcesManager.Instance.Unload(resource, unloadAll);
+                    return;
                 }
-                Finished();
+
+                int count = (hasLocal ? 1 : 0) + (hasRemote ? 1 : 0) + (hasResource ? 1 : 0);
+                if (count == 0)
+                {
+                    callback?.Invoke();
+                    return;
+                }
+                // 先算出总数，再发起可能同步完成的请求。只有跨多个来源时才需要汇合回调。
+                var finished = count == 1 || callback == null ? callback : WhenAllReleased(count, callback);
+                if (hasLocal) AssetBundleManager.Instance.UnloadAsync(local, unloadAll, finished);
+                if (hasRemote) AssetBundleManager.Instance.UnloadAsync(remote, unloadAll, finished);
+                if (hasResource) ResourcesManager.Instance.UnloadAsync(resource, unloadAll, finished);
+            }
+
+            private static AssetBundleLoader.OnUnloadFinished WhenAllReleased(int remaining, AssetBundleLoader.OnUnloadFinished callback)
+            {
+                return () =>
+                {
+                    if (--remaining == 0) callback();
+                };
             }
 
             /// <summary>
@@ -1996,7 +1268,7 @@ namespace F8Framework.Core
                 }
 
                 AssetInfo res = GetAssetInfoFromResource(assetName);
-                if (IsLegal(ref res))
+                if (IsLegal(ref res) && res.AssetPath?.Length > 0 && !string.IsNullOrEmpty(res.AssetPath[0]))
                 {
                     float resProgress = ResourcesManager.Instance.GetLoadProgress(res.AssetPath[0]);
                     if (resProgress > -1f)
@@ -2070,6 +1342,15 @@ namespace F8Framework.Core
                 return info.AssetPath == null ? SearchAsset(assetName) : info.AssetPath[0];
             }
 
+            private EditorLoader LoadEditorDirectoryEntry(AssetTypeEnum source, string name, AssetAccessMode mode)
+            {
+                var access = source == AssetTypeEnum.RESOURCE ? AssetAccessMode.RESOURCE : AssetAccessMode.ASSET_BUNDLE;
+                var path = GetEditorDirAssetPath(GetAssetInfo(name, mode), name, access);
+                if (string.IsNullOrEmpty(path)) return null;
+                AssetDatabaseManager.Instance.EditorLoadAsset<Object>(path, null, out var loader);
+                return loader;
+            }
+
             private string GetEditorDirAssetPath(AssetInfo info, string assetName, AssetAccessMode accessMode)
             {
                 if (info.AssetPath != null && info.AssetPath.Length > 0)
@@ -2094,26 +1375,6 @@ namespace F8Framework.Core
                 }
 
                 return loader != null && loader.LoaderSuccess;
-            }
-
-            private T GetEditorCachedAsset<T>(string assetPath, string subAssetName = null) where T : Object
-            {
-                if (!TryGetEditorLoader(assetPath, out EditorLoader loader))
-                {
-                    return null;
-                }
-
-                if (subAssetName.IsNullOrEmpty())
-                {
-                    return loader.Asset as T;
-                }
-
-                if (loader.AllAsset != null && loader.AllAsset.TryGetValue(subAssetName, out Object obj))
-                {
-                    return obj as T;
-                }
-
-                return null;
             }
 
             private Object GetEditorCachedAsset(string assetPath, System.Type assetType, string subAssetName = null)
@@ -2255,6 +1516,9 @@ namespace F8Framework.Core
 
             public void OnTermination()
             {
+                ReleaseHandles();
+                sceneTransitions.Clear();
+                localBundlePaths.Clear();
                 _assetBundleManager = null;
                 _resourcesManager = null;
                 AssetBundleMap.Mappings.Clear();

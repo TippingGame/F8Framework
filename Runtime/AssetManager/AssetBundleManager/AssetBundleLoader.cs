@@ -19,7 +19,11 @@ namespace F8Framework.Core
         public List<string> assetPaths = new List<string>();
         private AssetBundle assetBundleContent;
         private Object assetObject;
-        private Dictionary<string, Object> assetObjects = new Dictionary<string, Object>();
+        private readonly Dictionary<string, Object> assetObjects = new Dictionary<string, Object>();
+        // 名称索引仅供旧接口枚举。查找子资源必须同时限定源文件，避免不同图集的同名切片互相覆盖。
+        private readonly HashSet<string> fullyExpanded = new HashSet<string>();
+        private readonly Dictionary<string, Dictionary<string, Object>> subAssets = new Dictionary<string, Dictionary<string, Object>>();
+        private readonly Dictionary<(string path, System.Type type), Object> typedAssets = new Dictionary<(string, System.Type), Object>();
         private BundleStream bundleStream;
 
         public LoaderType loadType;
@@ -40,6 +44,13 @@ namespace F8Framework.Core
         private int assetLoadRequestCount;
         private int groupLoadCount;
         private int pendingExpansions;
+        private readonly HashSet<(string path, System.Type type, bool withSubAssets)> expanding =
+            new HashSet<(string, System.Type, bool)>();
+
+        internal System.Action<AssetBundleLoader> ScheduleUpdate;
+        internal string LoadError { get; private set; }
+        internal bool NeedsUpdate => assetBundleLoadState == LoaderState.WORKING || IsUnloading;
+        internal bool HasParents => parentBundleRefCounts.Count != 0;
 
         internal bool IsUnloading => assetBundleUnloadState == LoaderState.WORKING;
 
@@ -195,6 +206,7 @@ namespace F8Framework.Core
         /// <returns>已加载资产捆绑包。</returns>
         public virtual AssetBundle Load()
         {
+            if (IsUnloading) return null;
             ClearUnloadData();
             if (assetBundleLoadState == LoaderState.FINISHED &&
                 assetBundleContent == null)
@@ -202,6 +214,16 @@ namespace F8Framework.Core
 
             if (assetBundleLoadState == LoaderState.FINISHED)
                 return assetBundleContent;
+
+            if (assetBundleLoadState == LoaderState.WORKING && assetBundleLoadRequest != null)
+            {
+                // 同步请求只等待已经创建的本地请求，避免重复打开同一包或破坏共享依赖。
+                assetBundleContent = assetBundleLoadRequest.assetBundle;
+                GetAssetPaths();
+                assetBundleLoadState = LoaderState.FINISHED;
+                NotifyBundleLoaded();
+                return assetBundleContent;
+            }
 
             loadType = LoaderType.LOCAL_SYNC;
 #if UNITY_WEBGL
@@ -218,11 +240,7 @@ namespace F8Framework.Core
                 assetBundleContent = AssetBundleManager.GetLoadFromAssetBundle(assetBundlePath, ref bundleStream);
                 GetAssetPaths();
                 assetBundleLoadState = LoaderState.FINISHED;
-                if (onLoadFinishedImpl != null)
-                {
-                    onLoadFinishedImpl(assetBundleContent);
-                    onLoadFinishedImpl = null;
-                }
+                NotifyBundleLoaded();
             }
 #endif
             return assetBundleContent;
@@ -258,6 +276,7 @@ namespace F8Framework.Core
             if (assetBundleLoadState == LoaderState.NONE)
             {
                 assetBundleLoadState = LoaderState.WORKING;
+                ScheduleUpdate?.Invoke(this);
                 if (FileTools.IsLegalHTTPURI(assetBundlePath))
                 {
                     loadType = LoaderType.REMOTE_ASYNC;
@@ -294,6 +313,16 @@ namespace F8Framework.Core
             }
         }
         
+        internal void FailExpansion(string reason, OnExpandFinished finished)
+        {
+            LoadError = reason;
+            assetBundleExpandState = LoaderState.NONE;
+            released = true;
+            var waiters = TakeCompletionCallbacks();
+            try { finished(); }
+            finally { InvokeCompletionCallbacks(waiters); }
+        }
+
         private void NotifyBundleLoaded()
         {
             OnLoadFinished callbacks = onLoadFinishedImpl;
@@ -316,62 +345,29 @@ namespace F8Framework.Core
         /// </summary>
         public virtual void Expand(string assetPath, System.Type assetType = null, string subAssetName = null, bool isLoadAll = false, bool isSubAsset = false)
         {
-            if (assetBundleContent == null)
-            {
-                assetBundleExpandState = LoaderState.NONE;
-                return;
-            }
-            
-            if (assetBundleExpandState == LoaderState.FINISHED || assetBundleExpandState == LoaderState.WORKING)
-            {
-                bool missingAsset = !assetObjects.ContainsKey(assetPath);
-                bool wrongType = assetType != null && !missingAsset && assetObjects[assetPath].GetType() != assetType;
-                bool missingSubAsset = subAssetName != null && !assetObjects.ContainsKey(subAssetName);
+            if (assetBundleContent == null || IsUnloading) return;
+            if (!isLoadAll && !isSubAsset && TrySelectCachedAsset(assetPath, assetType, subAssetName)) return;
 
-                if (missingAsset || wrongType || missingSubAsset || isLoadAll || isSubAsset)
-                {
-                    assetBundleExpandState = LoaderState.NONE;
-                }
-            }
-            
-            if (assetBundleExpandState == LoaderState.FINISHED)
-                return;
-
-            expandCount = 0;
             if (isLoadAll)
             {
-                for (int i = 0; i < assetPaths.Count; i++)
+                // 批量读取也要保留路径，不能把整包返回的第一个对象当作每条路径的主对象。
+                foreach (var path in assetPaths)
                 {
-                    if (assetPaths[i].Equals(assetPath))
-                    {
-                        LoadAssetObject(assetPaths[i], assetType, subAssetName, isLoadAll, isSubAsset);
-                    }
-                    else
-                    {
-                        LoadAssetObject(assetPaths[i], null, subAssetName, isLoadAll, isSubAsset);
-                    }
+                    if (assetType == null && fullyExpanded.Contains(path)) continue;
+                    LoadAssetObject(path, path == assetPath ? assetType : null, subAssetName, false, true);
                 }
             }
-            else
+            else if (assetPaths.Contains(assetPath))
             {
-                for (int i = 0; i < assetPaths.Count; i++)
-                {
-                    if (assetPaths[i].Equals(assetPath))
-                    {
-                        LoadAssetObject(assetPaths[i], assetType, subAssetName, isLoadAll, isSubAsset);
-                    }
-                }
+                LoadAssetObject(assetPath, assetType, subAssetName, false, isSubAsset);
             }
-            expandCount = assetPaths.Count;
 
-            assetBundleExpandState = LoaderState.FINISHED;
-            if (onExpandFinishedImpl != null)
+            // 同步命中不能代替同包内其他正在执行的异步请求。
+            if (pendingExpansions == 0)
             {
-                onExpandFinishedImpl();
-                onExpandFinishedImpl = null;
-                base.OnComplete();
+                expandCount = assetPaths.Count;
+                assetBundleExpandState = LoaderState.FINISHED;
             }
-            return;
         }
 
         /// <summary>
@@ -381,38 +377,105 @@ namespace F8Framework.Core
         /// </summary>
         public virtual void ExpandAsync(string assetPath, System.Type assetType = null, string subAssetName = null, OnExpandFinished callback = null, bool isLoadAll = false, bool isSubAsset = false)
         {
-            bool cached = IsExpandFinished && !isLoadAll && !isSubAsset &&
-                          assetObjects.TryGetValue(assetPath, out var asset) && asset != null &&
-                          (assetType == null || assetType.IsInstanceOfType(asset)) &&
-                          (string.IsNullOrEmpty(subAssetName) || assetObjects.ContainsKey(subAssetName));
-            if (cached)
-            {
-                callback?.Invoke();
-                return;
-            }
-
-            // 同一包里的不同资源可以并发读取，最后一个请求完成后才能通知所有等待者。
+            bool cached = !isLoadAll && !isSubAsset && TrySelectCachedAsset(assetPath, assetType, subAssetName);
             onExpandFinishedImpl += callback;
             if (pendingExpansions == 0) expandCount = 0;
             assetBundleExpandState = LoaderState.WORKING;
-            if (assetBundleContent == null || assetPaths.Count == 0 || (!isLoadAll && !assetPaths.Contains(assetPath)))
+            // 保留一次登记计数，避免空包或同步结束的场景包提前派发回调。
+            pendingExpansions++;
+            try
             {
-                pendingExpansions++;
-                FinishExpansion(null);
-                return;
+                // Unload(false) 后重新打开包时，缓存命中也必须通知等待包加载的协程和 await。
+                if (cached || assetBundleContent == null || assetBundleContent.isStreamedSceneAssetBundle) return;
+                if (isLoadAll)
+                {
+                    foreach (string path in assetPaths)
+                    {
+                        if (assetType == null && fullyExpanded.Contains(path)) continue;
+                        RequestExpansion(path, path == assetPath ? assetType : null, subAssetName, true);
+                    }
+                }
+                else if (assetPaths.Contains(assetPath))
+                {
+                    RequestExpansion(assetPath, assetType, subAssetName, isSubAsset);
+                }
             }
+            finally
+            {
+                CompleteExpansion();
+            }
+        }
 
-            if (isLoadAll)
+        internal void SelectAsset(Object asset) => assetObject = asset;
+
+        private bool TrySelectCachedAsset(string path, System.Type type, string subAsset)
+        {
+            if (!IsExpandFinished || string.IsNullOrEmpty(path)) return false;
+            var asset = FindAsset(path, type, subAsset);
+            if (asset == null) return false;
+            assetObject = asset;
+            return true;
+        }
+
+        internal Object FindAsset(string path, System.Type type, string subAsset)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            Object value;
+            if (!string.IsNullOrEmpty(subAsset))
             {
-                pendingExpansions += assetPaths.Count;
-                foreach (string path in assetPaths)
-                    LoadAssetObjectAsync(path, path == assetPath ? assetType : null, subAssetName, FinishExpansion, true, isSubAsset);
+                if (!subAssets.TryGetValue(path, out var entries) || !entries.TryGetValue(subAsset, out value))
+                    return null;
             }
-            else
+            else if (type == null || !typedAssets.TryGetValue((path, type), out value) || value == null)
             {
-                pendingExpansions++;
-                LoadAssetObjectAsync(assetPath, assetType, subAssetName, FinishExpansion, false, isSubAsset);
+                if (!assetObjects.TryGetValue(path, out value)) return null;
             }
+            return value != null && (type == null || type.IsInstanceOfType(value)) ? value : null;
+        }
+
+        internal bool HasCollection(string path, bool wholeBundle)
+        {
+            if (assetBundleContent == null || IsUnloading || !IsExpandFinished) return false;
+            if (!wholeBundle) return fullyExpanded.Contains(path);
+            return assetPaths.Count > 0 && fullyExpanded.Count == assetPaths.Count;
+        }
+
+        internal Dictionary<string, Object> GetSubAssets(string path)
+        {
+            return subAssets.TryGetValue(path, out var entries) ? entries : null;
+        }
+
+        private Object IndexAssets(string path, System.Type type, string subAsset, Object primary, Object[] objects)
+        {
+            if (objects != null)
+            {
+                if (type == null && objects.Length > 0) fullyExpanded.Add(path);
+                if (!subAssets.TryGetValue(path, out var entries))
+                    subAssets.Add(path, entries = new Dictionary<string, Object>());
+                foreach (var item in objects)
+                {
+                    if (item == null) continue;
+                    string name = item.name;
+                    entries[name] = item;
+                    assetObjects[name] = item;
+                }
+            }
+            // 未指定类型的 WithSubAssets 也返回主对象，按名称选择之前先保留主路径。
+            if (primary != null && (type == null || string.IsNullOrEmpty(subAsset)))
+            {
+                if (type != null) typedAssets[(path, type)] = primary;
+                if (type == null || !assetObjects.TryGetValue(path, out var cached) || cached == null)
+                    assetObjects[path] = primary;
+            }
+            return string.IsNullOrEmpty(subAsset) ? primary : FindAsset(path, type, subAsset);
+        }
+
+        private void RequestExpansion(string path, System.Type type, string subAsset, bool withSubAssets)
+        {
+            // 一次 WithSubAssets 请求会返回该类型的所有切片，同文件的不同切片共用请求。
+            if (!expanding.Add((path, type, withSubAssets || !string.IsNullOrEmpty(subAsset)))) return;
+            pendingExpansions++;
+            LoadAssetObjectAsync(path, type, subAsset, FinishExpansion, false, withSubAssets);
         }
 
         /// <summary>
@@ -524,6 +587,7 @@ namespace F8Framework.Core
             assetBundleUnloadState = LoaderState.WORKING;
             unloadType = LoaderType.LOCAL_ASYNC;
             assetBundleUnloadRequest = assetBundleContent.UnloadAsync(unloadAllLoadedObjects);
+            ScheduleUpdate?.Invoke(this);
             if (unloadAllLoadedObjects)
             {
                 ClearLoadedData();
@@ -601,59 +665,29 @@ namespace F8Framework.Core
             if (assetBundleContent.isStreamedSceneAssetBundle)
                 return null;
 
-            Object o = null;
+            Object o;
             if (isLoadAll)
             {
-                var objects = assetType == null ? 
-                    assetBundleContent.LoadAllAssets() :
-                    assetBundleContent.LoadAllAssets(assetType);
-                o = objects?[0];
-                foreach (var obj in objects)
+                var objects = assetType == null ? assetBundleContent.LoadAllAssets() : assetBundleContent.LoadAllAssets(assetType);
+                o = null;
+                foreach (var item in objects)
                 {
-                    SetAssetObject(obj.name, obj);
-                    if (!subAssetName.IsNullOrEmpty() && obj.name.Equals(subAssetName))
-                    {
-                        o = obj;
-                    }
+                    if (item == null) continue;
+                    assetObjects[item.name] = item;
+                    if (string.IsNullOrEmpty(subAssetName) ? o == null : item.name == subAssetName) o = item;
                 }
+            }
+            else if (isSubAsset || !string.IsNullOrEmpty(subAssetName))
+            {
+                var objects = assetType == null ? assetBundleContent.LoadAssetWithSubAssets(assetPath)
+                    : assetBundleContent.LoadAssetWithSubAssets(assetPath, assetType);
+                o = IndexAssets(assetPath, assetType, subAssetName, objects.Length > 0 ? objects[0] : null, objects);
             }
             else
             {
-                if (subAssetName.IsNullOrEmpty())
-                {
-                    if (!isSubAsset)
-                    {
-                        o = assetType == null ? 
-                            assetBundleContent.LoadAsset(assetPath) :
-                            assetBundleContent.LoadAsset(assetPath, assetType);
-                        SetAssetObject(assetPath, o);
-                    }
-                    else
-                    {
-                        var objects = assetType == null ? 
-                            assetBundleContent.LoadAssetWithSubAssets(assetPath) :
-                            assetBundleContent.LoadAssetWithSubAssets(assetPath, assetType);
-                        o = objects?[0];
-                        foreach (var obj in objects)
-                        {
-                            SetAssetObject(obj.name, obj);
-                        }
-                    }
-                }
-                else
-                {
-                    var objects = assetType == null ? 
-                        assetBundleContent.LoadAssetWithSubAssets(assetPath) :
-                        assetBundleContent.LoadAssetWithSubAssets(assetPath, assetType);
-                    foreach (var obj in objects)
-                    {
-                        SetAssetObject(obj.name, obj);
-                        if (obj.name.Equals(subAssetName))
-                        {
-                            o = obj;
-                        }
-                    }
-                }
+                var value = assetType == null ? assetBundleContent.LoadAsset(assetPath)
+                    : assetBundleContent.LoadAsset(assetPath, assetType);
+                o = IndexAssets(assetPath, assetType, null, value, null);
             }
             assetObject = o;
             
@@ -701,55 +735,35 @@ namespace F8Framework.Core
                 return;
             }
 
-            AssetBundleRequest rq;
-            if (isLoadAll)
-            {
-                rq = assetType == null ? 
-                    assetBundleContent.LoadAllAssetsAsync() :
-                    assetBundleContent.LoadAllAssetsAsync(assetType);
-            }
-            else
-            {
-                if (subAssetName.IsNullOrEmpty())
-                {
-                    if (!isSubAsset)
-                    {
-                        rq = assetType == null ? 
-                            assetBundleContent.LoadAssetAsync(assetPath) :
-                            assetBundleContent.LoadAssetAsync(assetPath, assetType);
-                    }
-                    else
-                    {
-                        rq = assetType == null ? 
-                            assetBundleContent.LoadAssetWithSubAssetsAsync(assetPath) :
-                            assetBundleContent.LoadAssetWithSubAssetsAsync(assetPath, assetType);
-                    }
-                }
-                else
-                {
-                    rq = assetType == null ? 
-                        assetBundleContent.LoadAssetWithSubAssetsAsync(assetPath) :
-                        assetBundleContent.LoadAssetWithSubAssetsAsync(assetPath, assetType);
-                }
-            }
-            
+            bool withSubAssets = isSubAsset || !string.IsNullOrEmpty(subAssetName);
+            var type = assetType ?? typeof(Object);
+            AssetBundleRequest rq = isLoadAll ? assetBundleContent.LoadAllAssetsAsync(type)
+                : withSubAssets ? assetBundleContent.LoadAssetWithSubAssetsAsync(assetPath, type)
+                : assetBundleContent.LoadAssetAsync(assetPath, type);
+
             assetLoadRequestCount++;
             rq.completed +=
                 ao => {
                     try
                     {
                         Object o = rq.asset;
-                        var allAssets = rq.allAssets;
-                        if ((isLoadAll || isSubAsset) && allAssets.Length != 0)
-                            o = allAssets[0];
-                        if (o != null) SetAssetObject(assetPath, o);
-                        foreach (var obj in allAssets)
+                        if (isLoadAll)
                         {
-                            SetAssetObject(obj.name, obj);
-                            if (!subAssetName.IsNullOrEmpty() && obj.name.Equals(subAssetName))
+                            if (!string.IsNullOrEmpty(subAssetName)) o = null;
+                            foreach (var item in rq.allAssets)
                             {
-                                o = obj;
+                                if (item == null) continue;
+                                assetObjects[item.name] = item;
+                                if (string.IsNullOrEmpty(subAssetName) ? o == null : item.name == subAssetName) o = item;
                             }
+                        }
+                        else
+                        {
+                            // 单资源读取无需生成 allAssets 数组。
+                            var objects = withSubAssets ? rq.allAssets : null;
+                            if (objects != null && objects.Length > 0) o = objects[0];
+                            o = IndexAssets(assetPath, assetType, subAssetName, o, objects);
+                            if (!withSubAssets && o != null) assetObjects[o.name] = o;
                         }
 
                         if (o == null)
@@ -809,23 +823,22 @@ namespace F8Framework.Core
                         }
                         break;
                     case LoaderType.REMOTE_ASYNC:
-                        if (assetBundleDownloadRequest != null)
+                        if (assetBundleDownloadRequest != null && assetBundleDownloadRequest.IsFinishedAssetBundleLoadRequest)
                         {
-                            if (assetBundleDownloadRequest.IsFinished && assetBundleDownloadRequest.IsFinishedAssetBundleLoadRequest)
+                            var download = assetBundleDownloadRequest;
+                            assetBundleDownloadRequest = null;
+                            try
                             {
-                                if (!assetBundleDownloadRequest.DownloadedAssetBundle)
-                                {
-                                    assetBundleLoadState = LoaderState.FINISHED;
-                                    string errMsg = $"无法加载远程资产捆绑包 {assetBundlePath} ，请重试";
-                                    LogF8.LogError(errMsg);
-                                }
+                                assetBundleContent = download.DownloadedAssetBundle;
+                                if (assetBundleContent != null) GetAssetPaths();
                                 else
                                 {
-                                    assetBundleContent = assetBundleDownloadRequest.DownloadedAssetBundle;
-                                    GetAssetPaths();
-                                    assetBundleLoadState = LoaderState.FINISHED;
+                                    LoadError = $"无法加载远程资产捆绑包 {assetBundlePath}，{download.DownloadError ?? "未取得有效资源包"}";
+                                    if (!clearAfterUnload) LogF8.LogError(LoadError);
                                 }
+                                assetBundleLoadState = LoaderState.FINISHED;
                             }
+                            finally { download.Dispose(); }
                         }
                         break;
                 }
@@ -871,7 +884,12 @@ namespace F8Framework.Core
             {
                 clearAfterUnload = true;
                 if (!IsUnloading) QueuePendingUnload(true);
-                // 模块关闭后不再轮询，交由 Unity 回调继续完成本地加载和卸载。
+                // 模块关闭后不再轮询，完成或取消远程读取并让依赖组正常收尾。
+                if (assetBundleLoadState == LoaderState.WORKING && assetBundleDownloadRequest != null)
+                {
+                    assetBundleDownloadRequest.FinishOnShutdown(OnUpdate);
+                    return;
+                }
                 if (assetBundleLoadState == LoaderState.WORKING && assetBundleLoadRequest != null)
                     assetBundleLoadRequest.completed += _ => OnUpdate();
                 if (IsUnloading && assetBundleUnloadRequest != null)
@@ -896,6 +914,7 @@ namespace F8Framework.Core
             assetBundleUnloadRequest = null;
             expandCount = 0;
             pendingExpansions = 0;
+            expanding.Clear();
             assetLoadRequestCount = 0;
 
             onLoadFinishedImpl = null;
@@ -908,6 +927,9 @@ namespace F8Framework.Core
 
             assetObject = null;
             assetObjects.Clear();
+            subAssets.Clear();
+            fullyExpanded.Clear();
+            typedAssets.Clear();
             parentBundleNames.Clear();
             parentBundleRefCounts.Clear();
             dependentNames.Clear();
@@ -1073,11 +1095,15 @@ namespace F8Framework.Core
             assetBundleContent = null;
             assetObject = null;
             assetObjects.Clear();
+            subAssets.Clear();
+            fullyExpanded.Clear();
+            typedAssets.Clear();
             assetBundleLoadRequest = null;
             assetBundleDownloadRequest?.Dispose();
             assetBundleDownloadRequest = null;
             expandCount = 0;
             pendingExpansions = 0;
+            expanding.Clear();
             assetLoadRequestCount = 0;
             onLoadFinishedImpl = null;
             onExpandFinishedImpl = null;
@@ -1090,6 +1116,7 @@ namespace F8Framework.Core
         {
             if (IsUnloading) return;
             released = false;
+            LoadError = null;
             unloadType = LoaderType.NONE;
             assetBundleUnloadState = LoaderState.NONE;
             assetBundleUnloadRequest = null;
@@ -1107,9 +1134,15 @@ namespace F8Framework.Core
         private void FinishExpansion(Object _)
         {
             expandCount++;
-            if (--pendingExpansions != 0) return;
+            CompleteExpansion();
+        }
 
+        private void CompleteExpansion()
+        {
+            if (--pendingExpansions != 0) return;
+            expanding.Clear();
             assetBundleExpandState = LoaderState.FINISHED;
+            var waiters = TakeCompletionCallbacks();
             OnExpandFinished callbacks = onExpandFinishedImpl;
             onExpandFinishedImpl = null;
             try
@@ -1122,7 +1155,7 @@ namespace F8Framework.Core
                         catch (System.Exception exception) { Debug.LogException(exception); }
                     }
                 }
-                base.OnComplete();
+                InvokeCompletionCallbacks(waiters);
             }
             finally
             {
@@ -1166,23 +1199,6 @@ namespace F8Framework.Core
             }
         }
         
-        /// <summary>
-        /// 设置资产对象。
-        /// </summary>
-        /// <param name="assetPath">资产路径。</param>
-        /// <param name="obj">要设置的对象。</param>
-        private void SetAssetObject(string assetPath, Object obj)
-        {
-            if (assetPath == null ||
-                obj == null)
-            {
-                LogF8.LogError("加载资产对象Object为空，请检查类型和路径：" + assetPath);
-                return;
-            }
-
-            assetObjects[assetPath] = obj;
-        }
-
         /// <summary>
         /// 异步加载请求。
         /// </summary>
@@ -1262,6 +1278,7 @@ namespace F8Framework.Core
                             return assetBundleLoadRequest.progress;
                         break;
                     case LoaderType.REMOTE_ASYNC:
+                        if (IsLoadFinished) return 1f;
                         if (assetBundleDownloadRequest != null)
                             return assetBundleDownloadRequest.Progress;
                         break;

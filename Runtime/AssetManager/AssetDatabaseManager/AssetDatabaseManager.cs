@@ -30,74 +30,47 @@ namespace F8Framework.Core
 
         public T EditorLoadAsset<T>(string assetPath, string subAssetName, out EditorLoader loader) where T : Object
         {
-            EditorLoaderPool(assetPath, out loader);
-            
-            if (subAssetName.IsNullOrEmpty())
-            {
-                T o = UnityEditor.AssetDatabase.LoadAssetAtPath<T>(assetPath);
-                loader.Asset = o;
-                loader.AssetDatabaseLoadSuccess();
-                return o;
-            }
-            else
-            {
-                var objs = UnityEditor.AssetDatabase.LoadAllAssetsAtPath(assetPath);
-                foreach (var obj in objs)
-                {
-                    loader.AllAsset.TryAdd(obj.name, obj);
-                    if (obj.name == subAssetName)
-                    {
-                        loader.Asset = obj;
-                    }
-                }
-                loader.AssetDatabaseLoadSuccess();
-                return loader.Asset == null ? null : loader.Asset as T;
-            }
+            return EditorLoadAsset(assetPath, out loader, typeof(T), subAssetName) as T;
         }
 
         public Object EditorLoadAsset(string assetPath, out EditorLoader loader, System.Type assetType = null, string subAssetName = null)
         {
-            EditorLoaderPool(assetPath, out loader);
-            
+            return ReadAsset(assetPath, out loader, assetType, subAssetName, false);
+        }
+
+        internal Object ReadAsset(string assetPath, out EditorLoader loader, System.Type assetType,
+            string subAssetName, bool isolated)
+        {
             if (subAssetName.IsNullOrEmpty())
             {
-                if (assetType == null)
-                {
-                    Object o = UnityEditor.AssetDatabase.LoadAssetAtPath<Object>(assetPath);
-                    loader.Asset = o;
-                    loader.AssetDatabaseLoadSuccess();
-                    return o;
-                }
-
-                Object o2 = UnityEditor.AssetDatabase.LoadAssetAtPath(assetPath, assetType);
-                loader.Asset = o2;
+                if (isolated) loader = new EditorLoader();
+                else EditorLoaderPool(assetPath, out loader);
+                loader.Asset = UnityEditor.AssetDatabase.LoadAssetAtPath(assetPath, assetType ?? typeof(Object));
                 loader.AssetDatabaseLoadSuccess();
-                return o2;
             }
             else
             {
-                var objs = UnityEditor.AssetDatabase.LoadAllAssetsAtPath(assetPath);
-                foreach (var obj in objs)
-                {
-                    loader.AllAsset.TryAdd(obj.name, obj);
-                    if (obj.name == subAssetName)
-                    {
-                        loader.Asset = obj;
-                    }
-                }
-                loader.AssetDatabaseLoadSuccess();
-                return loader.Asset == null ? null : loader.Asset;
+                ReadAll(assetPath, out loader, isolated, subAssetName);
             }
+            return loader.Asset;
         }
 
         public Dictionary<string, Object> EditorLoadAllAsset(string assetPath, out EditorLoader loader)
         {
-            EditorLoaderPool(assetPath, out loader);
-            
-            var objs = UnityEditor.AssetDatabase.LoadAllAssetsAtPath(assetPath);
-            foreach (var obj in objs)
+            return ReadAll(assetPath, out loader, false);
+        }
+
+        internal Dictionary<string, Object> ReadAll(string assetPath, out EditorLoader loader,
+            bool isolated, string subAssetName = null)
+        {
+            // 编辑器缓存只有一个可变的默认结果。独立句柄不能改写旧调用者的缓存。
+            if (isolated) loader = new EditorLoader(null, new Dictionary<string, Object>());
+            else EditorLoaderPool(assetPath, out loader);
+            foreach (var obj in UnityEditor.AssetDatabase.LoadAllAssetsAtPath(assetPath))
             {
+                if (obj == null) continue;
                 loader.AllAsset.TryAdd(obj.name, obj);
+                if (obj.name == subAssetName) loader.Asset = obj;
             }
             loader.AssetDatabaseLoadSuccess();
             return loader.AllAsset;

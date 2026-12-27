@@ -50,7 +50,17 @@ namespace F8Framework.Core.Editor
         {
             if (labelContent != null)
             {
+#if UNITY_6000_3_OR_NEWER
+                var style = ToolbarStyles.CommandLabelStyle;
+                style.fontStyle = FontStyle.Bold;
+                style.clipping = TextClipping.Clip;
+                style.alignment = TextAnchor.MiddleLeft;
+                float width = Mathf.Min(Width, style.CalcSize(labelContent).x);
+                labelContent.tooltip = labelContent.text;
+                Rect labelRect = GUILayoutUtility.GetRect(labelContent, style, GUILayout.Width(width));
+#else
                 Rect labelRect = GUILayoutUtility.GetRect(labelContent, ToolbarStyles.CommandLabelStyle, GUILayout.ExpandWidth(false));
+#endif
 
                 bool isHovering = labelRect.Contains(Event.current.mousePosition);
                 bool isClicking = false;

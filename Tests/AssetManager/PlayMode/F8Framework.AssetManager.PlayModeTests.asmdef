@@ -16,6 +16,11 @@
             "name": "com.unity.test-framework",
             "expression": "1.1.0",
             "define": "F8_HAS_TEST_FRAMEWORK"
+        },
+        {
+            "name": "com.unity.timeline",
+            "expression": "1.0.0",
+            "define": "F8_ASSET_TEST_TIMELINE"
         }
     ],
     "noEngineReferences": false,

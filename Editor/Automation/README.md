@@ -36,7 +36,7 @@
 | [公共数据](../../Tests/Common/EditMode) | 黑板消息、游戏与编辑器配置、资源清单明文和密文读写 |
 | [扩展方法](../../Tests/Extensions/EditMode) | 字符串区间提取、集合索引、移除和搜索 |
 | [工具类](../../Tests/Utility/EditMode) | 排序、日历边界、文本与编码、文件读写、压缩、二进制和 JSON 序列化 |
-| [编辑器工具](../../Editor/Tests) | 打包参数、资产依赖、图片尺寸、场景名称与层级排序、偏好验证、本地化设置、WrapLayoutGroup 满行与零尺寸边界、运行时字段序列化意图，以及 Unity 6 EntityId / SceneHandle 身份往返和 6.7 静态清理声明 |
+| [编辑器工具](../../Editor/Tests) | 打包参数、资产依赖、图片尺寸、场景名称与层级排序、偏好验证、本地化设置、WrapLayoutGroup 满行与零尺寸边界、运行时字段序列化意图，以及 Unity 6 的工具栏布局与缩放、EntityId / SceneHandle 身份往返和 6.7 静态清理声明 |
 | [自动化测试框架](../../Editor/Automation/Tests) | 测试程序集与菜单对应关系、成功判定、JSON 报告往返 |
 | [着色器](../../Tests/Shader/EditMode) | 五个内置 Shader 的导入名称、编译错误、主纹理和效果参数 |
 
@@ -44,7 +44,7 @@
 
 | 各模块测试 | 主要验证内容 |
 | --- | --- |
-| [资源加载](../../Tests/AssetManager/PlayMode/README.md) | Resources 与 AssetBundle、并发请求、提前卸载、共享依赖和重载 |
+| [资源加载](../../Tests/AssetManager/PlayMode/README.md) | Resources、AssetBundle、AssetDatabase、场景、多类型资源、独立句柄、嵌套依赖、加载与卸载交织、本机 HTTP 下载与失败重试 |
 | [启动入口](../../Tests/Launcher/PlayMode) | FF8 懒加载、直接赋值和模块中心实例复用 |
 | [模块中心](../../Tests/Module/PlayMode) | 优先级、三种轮询、回调中移除模块、活动模块条件和释放 |
 | [单例](../../Tests/Singleton/PlayMode) | 普通单例、重复组件、退出回调和重新创建 |
@@ -60,9 +60,9 @@
 
 ## 运行环境与隔离
 
-- 资源加载测试在进入 PlayMode 前将测试素材打成两个小型 AssetBundle，输出至 `Library/F8Tests/AssetBundles/<平台>`。保留框架的 GameVersion 和 ResourceMap 文本资源以及测试素材的 `.meta`。UI 用例通过 GUID 加载同一组测试预制体。
+- 资源加载测试在进入 PlayMode 前为类型样本、嵌套预制体、依赖和空场景构建本地 AssetBundle，另为本轮测试临时创建并清理独立 Resources 目录。测试包输出至 `Library/F8Tests/AssetBundles/<平台>`。保留框架的 GameVersion 和 ResourceMap 文本资源以及测试素材的 `.meta`。UI 用例通过 GUID 加载同一组测试预制体。
 - 配置测试临时替换内存中的 ScriptableObject。存储、清单和下载测试使用独立的临时路径。PlayerPrefs 测试使用独立键，音频测试保存并恢复涉及的音量和开关键。
-- 下载使用本地 `file://`，热更新验证下载计划。网络、输入和 SDK 用例分别使用模拟通道、虚拟设备和模拟平台回调。外部服务、真实支付、原生插件、远端 CDN、真机和正式构建需要单独联调。
+- 下载管理使用本地 `file://`，热更新验证下载计划。[远程资源测试](../../Tests/AssetManager/PlayMode/README.md#远程资源与本地-http) 自动启动本机 HTTP 服务，检查真实下载、并发、缺失依赖、中断及重试。网络、输入和 SDK 用例分别使用模拟通道、虚拟设备和模拟平台回调。外部服务、真实支付、原生插件、远端 CDN、真机和正式构建需要单独联调。
 - 着色器测试检查资源与材质参数。各渲染管线和目标 GPU 上的画面效果仍需单独验证。
 
 ## 结果与排查

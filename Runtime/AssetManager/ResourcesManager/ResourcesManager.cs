@@ -22,6 +22,20 @@ namespace F8Framework.Core
             return resourceLoaders.GetValueOrDefault(resourcePath);
         }
 
+        // 所有入口每次只持有一次引用。回调可能当场释放，因此必须先完成登记。
+        internal ResourcesLoader Acquire(string resourcePath, bool forHandle = false)
+        {
+            if (!resourceLoaders.TryGetValue(resourcePath, out var loader))
+            {
+                loader = new ResourcesLoader();
+                loader.Init(resourcePath);
+                resourceLoaders.Add(resourcePath, loader);
+            }
+            loader.Retain();
+            if (forHandle) loader.HandleReferences++;
+            return loader;
+        }
+
         public int Retain(string resourcePath)
         {
             if (resourceLoaders.TryGetValue(resourcePath, out ResourcesLoader loader))
@@ -42,19 +56,7 @@ namespace F8Framework.Core
         public T Load<T>(string resourcePath)
             where T : Object
         {
-            ResourcesLoader loader;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader = resourceLoader;
-            }
-            else
-            {
-                loader = new ResourcesLoader();
-                loader.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader);
-            }
-
-            loader.Retain();
+            ResourcesLoader loader = Acquire(resourcePath);
             return loader.Load<T>();
         }
 
@@ -67,19 +69,7 @@ namespace F8Framework.Core
         /// <returns>加载的资源对象。</returns>
         public Object Load(string resourcePath, System.Type resourceType)
         {
-            ResourcesLoader loader;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader = resourceLoader;
-            }
-            else
-            {
-                loader = new ResourcesLoader();
-                loader.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader);
-            }
-
-            loader.Retain();
+            ResourcesLoader loader = Acquire(resourcePath);
             return loader.Load(resourceType);
         }
 
@@ -91,19 +81,7 @@ namespace F8Framework.Core
         /// <returns>加载的资源对象。</returns>
         public Object Load(string resourcePath)
         {
-            ResourcesLoader loader;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader = resourceLoader;
-            }
-            else
-            {
-                loader = new ResourcesLoader();
-                loader.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader);
-            }
-
-            loader.Retain();
+            ResourcesLoader loader = Acquire(resourcePath);
             return loader.Load();
         }
 
@@ -119,19 +97,7 @@ namespace F8Framework.Core
             OnAssetObject<T> callback = null)
             where T : Object
         {
-            ResourcesLoader loader;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader = resourceLoader;
-            }
-            else
-            {
-                loader = new ResourcesLoader();
-                loader.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader);
-            }
-
-            loader.Retain();
+            ResourcesLoader loader = Acquire(resourcePath);
             loader.LoadAsync<T>(callback);
             return loader;
         }
@@ -148,19 +114,7 @@ namespace F8Framework.Core
             System.Type resourceType,
             OnAssetObject<Object> callback = null)
         {
-            ResourcesLoader loader;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader = resourceLoader;
-            }
-            else
-            {
-                loader = new ResourcesLoader();
-                loader.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader);
-            }
-
-            loader.Retain();
+            ResourcesLoader loader = Acquire(resourcePath);
             loader.LoadAsync(resourceType, callback);
             return loader;
         }
@@ -175,19 +129,7 @@ namespace F8Framework.Core
             string resourcePath,
             OnAssetObject<Object> callback = null)
         {
-            ResourcesLoader loader;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader = resourceLoader;
-            }
-            else
-            {
-                loader = new ResourcesLoader();
-                loader.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader);
-            }
-
-            loader.Retain();
+            ResourcesLoader loader = Acquire(resourcePath);
             loader.LoadAsync(callback);
             return loader;
         }
@@ -215,7 +157,7 @@ namespace F8Framework.Core
             if (!unloadAllLoadedObjects)
             {
                 // 只释放引用，资源保留至 UnloadUnused。
-                if (callback != null) loader.SetOnCompleted(() => callback());
+                if (callback != null) loader.SetOnCompleted(callback.Invoke);
                 return;
             }
 
@@ -251,31 +193,12 @@ namespace F8Framework.Core
         /// <param name="unloadAllLoadedObjects"></param>
         public void Unload(ResourcesLoader loader, bool unloadAllLoadedObjects = false)
         {
-            if (loader == null)
-                return;
-            if (resourceLoaders.ContainsValue(loader))
-            {
-                List<string> keys = new List<string>();
-                foreach (var kv in resourceLoaders)
-                {
-                    if (kv.Value == loader)
-                    {
-                        keys.Add(kv.Key);
-                    }
-                }
-
-                foreach (string key in keys)
-                {
-                    Unload(key, unloadAllLoadedObjects);
-                }
-            }
-            else
-            {
-                if (loader.Release() <= 0 && unloadAllLoadedObjects)
-                {
-                    loader.Clear();
-                }
-            }
+            if (loader == null) return;
+            if (loader.resourcePath != null && resourceLoaders.TryGetValue(loader.resourcePath, out var current) &&
+                ReferenceEquals(loader, current))
+                Unload(loader.resourcePath, unloadAllLoadedObjects);
+            else if (loader.Release() <= 0 && unloadAllLoadedObjects)
+                loader.Clear();
         }
 
         /// <summary>
@@ -285,14 +208,12 @@ namespace F8Framework.Core
         /// <param name="unloadAllLoadedObjects"></param>
         public void Unload(Object obj, bool unloadAllLoadedObjects = false)
         {
-            if (obj == null)
-                return;
-            if (!unloadAllLoadedObjects)
-                return;
+            if (obj == null) return;
             List<string> keys = new List<string>();
             foreach (var kv in resourceLoaders)
             {
-                if (kv.Value.ResouceObject == obj)
+                // 切片等子资产没有独立的路径引用。命中集合时也要释放所属加载器的一份引用。
+                if (kv.Value.FindAsset(obj.GetType()) == obj || kv.Value.GetAllAssetObject().ContainsValue(obj))
                 {
                     keys.Add(kv.Key);
                 }
@@ -303,7 +224,7 @@ namespace F8Framework.Core
                 Unload(key, unloadAllLoadedObjects);
             }
 
-            if (keys.Count <= 0 && obj != null)
+            if (keys.Count == 0 && unloadAllLoadedObjects && obj != null && !(obj is GameObject))
             {
                 Resources.UnloadAsset(obj);
             }
@@ -373,20 +294,8 @@ namespace F8Framework.Core
             bool isLoadAll = false)
             where T : Object
         {
-            ResourcesLoader loader2;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader2 = resourceLoader;
-            }
-            else
-            {
-                loader2 = new ResourcesLoader();
-                loader2.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader2);
-            }
-            loader2.Retain();
-            loader = loader2;
-            Object result = loader2.LoadAll(typeof(T), subAssetName, isLoadAll);
+            loader = Acquire(resourcePath);
+            Object result = loader.LoadAll(typeof(T), subAssetName, isLoadAll);
             return result as T;
         }
 
@@ -406,20 +315,8 @@ namespace F8Framework.Core
             out ResourcesLoader loader,
             bool isLoadAll = false)
         {
-            ResourcesLoader loader2;
-            if (resourceLoaders.TryGetValue(resourcePath, out var resourceLoader))
-            {
-                loader2 = resourceLoader;
-            }
-            else
-            {
-                loader2 = new ResourcesLoader();
-                loader2.Init(resourcePath);
-                resourceLoaders.Add(resourcePath, loader2);
-            }
-            loader2.Retain();
-            loader = loader2;
-            Object result = loader2.LoadAll(assetType, subAssetName, isLoadAll);
+            loader = Acquire(resourcePath);
+            Object result = loader.LoadAll(assetType, subAssetName, isLoadAll);
             return result;
         }
 
@@ -434,23 +331,7 @@ namespace F8Framework.Core
         public T GetAssetObject<T>(string resourcePath, string subAssetName, out ResourcesLoader loader)
             where T : Object
         {
-            if (IsLoadFinished(resourcePath))
-            {
-                if (resourceLoaders.TryGetValue(resourcePath, out ResourcesLoader loader2))
-                {
-                    loader = loader2;
-                    if (subAssetName.IsNullOrEmpty())
-                    {
-                        return loader2.ResouceObject as T;
-                    }
-                    if (loader2.TryGetAsset(subAssetName, out Object obj))
-                    {
-                        return obj as T;
-                    }
-                }
-            }
-            loader = null;
-            return null;
+            return GetAssetObject(resourcePath, typeof(T), subAssetName, out loader) as T;
         }
 
         /// <summary>
@@ -463,19 +344,13 @@ namespace F8Framework.Core
         /// <returns>加载的资源对象。</returns>
         public Object GetAssetObject(string resourcePath, System.Type resourceType, string subAssetName, out ResourcesLoader loader)
         {
-            if (IsLoadFinished(resourcePath))
+            if (!string.IsNullOrEmpty(resourcePath) && resourceLoaders.TryGetValue(resourcePath, out var candidate))
             {
-                if (resourceLoaders.TryGetValue(resourcePath, out ResourcesLoader loader2))
+                var value = candidate.FindAsset(resourceType, subAssetName);
+                if (value != null)
                 {
-                    loader = loader2;
-                    if (subAssetName.IsNullOrEmpty())
-                    {
-                        return loader2.ResouceObject;
-                    }
-                    if (loader2.TryGetAsset(subAssetName, out Object obj))
-                    {
-                        return obj;
-                    }
+                    loader = candidate;
+                    return value;
                 }
             }
             loader = null;

@@ -13,16 +13,27 @@ namespace F8Framework.Core.Editor
       [InitializeOnLoad]
       public static class ToolbarInitializer
       {
+            internal const float SliderWidth = 115;
             private readonly static List<BaseToolbarElement> LeftElements = new();
             private readonly static List<BaseToolbarElement> RightElements = new();
 
             static ToolbarInitializer()
             {
+#if UNITY_6000_3_OR_NEWER
+                  // In a background editor the toolbar can repaint while delayCall is still pending.
+                  EditorApplication.update += InitializeToolbar;
+#else
                   EditorApplication.delayCall += InitializeToolbar;
+#endif
             }
 
             private static void InitializeToolbar()
             {
+#if UNITY_6000_3_OR_NEWER
+                  if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+                        return;
+                  EditorApplication.update -= InitializeToolbar;
+#endif
                   ToolbarConfiguration config = ScriptableObject.CreateInstance<ToolbarConfiguration>();
                   
                   var controlsGroup = new ToolbarGroup { groupName = "Controls", side = ToolbarSide.Left };
@@ -97,8 +108,15 @@ namespace F8Framework.Core.Editor
             // Creates and returns an Action that draws all toolbar elements in a horizontal layout.
             private static Action DrawToolbar(IReadOnlyList<BaseToolbarElement> elements, bool alignRight)
             {
+                  int count = elements.Count;
                   return () =>
                   {
+#if UNITY_6000_3_OR_NEWER
+                        // Keep the same controls between Layout and Repaint, even during a resize.
+                        if (Event.current.type == EventType.Layout)
+                              count = FitElements(elements, alignRight,
+                                    alignRight ? ToolbarCallback.LeftWidth : ToolbarCallback.RightWidth);
+#endif
                         GUILayout.BeginHorizontal();
 
                         if (alignRight)
@@ -106,14 +124,64 @@ namespace F8Framework.Core.Editor
                               GUILayout.FlexibleSpace();
                         }
 
-                        foreach (BaseToolbarElement element in elements)
+                        for (int i = 0; i < count; i++)
                         {
-                              element.OnDrawInToolbar();
+                              if (elements[i].Width > 0)
+                                    elements[i].OnDrawInToolbar();
                         }
 
                         GUILayout.EndHorizontal();
                   };
             }
+
+#if UNITY_6000_3_OR_NEWER
+            internal static int FitElements(IReadOnlyList<BaseToolbarElement> elements, bool left, float width)
+            {
+                  if (float.IsNaN(width) || width <= 0)
+                        return 0;
+
+                  // Toolbar styles have two-point margins shared by neighbouring controls.
+                  const float margin = 2;
+                  float available = Mathf.Floor(width) - 2 * ToolbarSpace.Spacing - margin;
+                  if (left)
+                  {
+                        const float minField = 52;
+                        float both = Mathf.Floor((available - ToolbarFpsSlider.MaxLabelWidth -
+                              ToolbarTimeSlider.LabelWidth - 4 * margin) / 2);
+                        float time = both >= minField ? both : available - ToolbarTimeSlider.LabelWidth - 2 * margin;
+                        for (int i = 0; i < elements.Count; i++)
+                        {
+                              if (elements[i] is ToolbarFpsSlider fps)
+                                    fps.Width = both >= minField ? Mathf.Min(SliderWidth, both) : 0;
+                              if (elements[i] is ToolbarTimeSlider slider)
+                                    slider.Width = time >= minField ? Mathf.Min(SliderWidth, time) : 0;
+                        }
+                        return elements.Count;
+                  }
+
+                  // Reserve whole buttons first. The scene label can use the remaining space.
+                  ToolbarSceneName scene = null;
+                  for (int i = 0; i < elements.Count; i++)
+                  {
+                        var element = elements[i];
+                        if (element is ToolbarSpace)
+                              continue;
+                        if (element is ToolbarSceneName label)
+                        {
+                              scene = label;
+                              scene.Width = 0;
+                              continue;
+                        }
+                        available -= element.Width + margin;
+                        if (available < 0)
+                              return i;
+                  }
+                  if (scene != null && available >= 40 + margin)
+                        scene.Width = available - margin;
+
+                  return elements.Count;
+            }
+#endif
 
             // Sets up event subscriptions for all toolbar elements.
             private static void SubscribeToEditorEvents()

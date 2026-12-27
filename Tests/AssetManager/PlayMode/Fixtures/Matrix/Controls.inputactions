@@ -1,0 +1,21 @@
+{
+  "name": "Controls",
+  "maps": [
+    {
+      "name": "Gameplay",
+      "id": "18161613-56e6-47df-9f6a-351bb636db84",
+      "actions": [
+        {
+          "name": "Select",
+          "type": "Button",
+          "id": "61cdf1c9-4fbf-4cd1-86c0-c99dddde88e2",
+          "expectedControlType": "Button",
+          "processors": "",
+          "interactions": ""
+        }
+      ],
+      "bindings": []
+    }
+  ],
+  "controlSchemes": []
+}

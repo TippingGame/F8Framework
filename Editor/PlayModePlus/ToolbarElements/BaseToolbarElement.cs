@@ -28,7 +28,7 @@ namespace F8Framework.Core.Editor
         /// <summary>
         /// Gets or sets the width of the element in the toolbar, in pixels.
         /// </summary>
-        protected float Width { get; set; } = 32;
+        protected internal float Width { get; set; } = 32;
 
         #region EventLoop
 
